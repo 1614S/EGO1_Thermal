@@ -22,7 +22,9 @@ module ego1_thermal_top (
     input  wire        uart_rx,
     output wire        fan_pwm,
     output wire        heat_pwm,       // 环境加热电阻 PWM（B18 / J5-7）
-    inout  wire        dht_dq
+    inout  wire        dht_dq,
+    output wire        dbg_tx          // 延迟打点（B17 / J5-2），低有效：
+                                       //   40 µs 低脉冲 = 采样时刻，20 µs 低脉冲 = 帧字节起始
 );
 
     //------------------------------------------------------------------
@@ -1086,5 +1088,30 @@ wire [11:0] heat_man;          // H= 命令：{en, duty[10:0]}，开环加热占
     // u_load 只剩 146 个 FF / 应为 2048）。接引脚后这条通路无法被优化掉。
     assign led[15]   = act_cnt[15];       // 负载在跑就会慢速闪烁
     assign led[14:8] = heart[23:17];
+
+    //------------------------------------------------------------------
+    // 端到端延迟打点（2026-12-12 夜，v2）
+    //   v1 曾把 sample_valid 放到 A15（J5-3），但 A15 是 XADC 的 AD10P 模拟输入对
+    //   引脚，板上实测**无输出**（两次互换探头都是恒 0，B17 同接法正常）。
+    //   改为全部从 B17（J5-2）输出，用脉宽区分：
+    //     平时高；40 µs 低脉冲 = sample_valid（采样时刻）
+    //               20 µs 低脉冲 = tx_start（帧字节起始，每帧 32 个）
+    //   clk_sys = 100 MHz → 4000 拍 = 40 µs，2000 拍 = 20 µs。
+    //------------------------------------------------------------------
+    reg [12:0] dbg_sv_cnt, dbg_tx_cnt;
+    always @(posedge clk_sys or negedge rst_sys_n) begin
+        if (!rst_sys_n) begin
+            dbg_sv_cnt <= 13'd0;
+            dbg_tx_cnt <= 13'd0;
+        end else begin
+            dbg_sv_cnt <= sample_valid ? 13'd4000 :
+                          (dbg_sv_cnt != 13'd0 ? dbg_sv_cnt - 13'd1 : 13'd0);
+            dbg_tx_cnt <= tx_start     ? 13'd2000 :
+                          (dbg_tx_cnt != 13'd0 ? dbg_tx_cnt - 13'd1 : 13'd0);
+        end
+    end
+    wire dbg_sv_p = sample_valid | (dbg_sv_cnt != 13'd0);
+    wire dbg_tx_p = tx_start     | (dbg_tx_cnt != 13'd0);
+    assign dbg_tx = ~(dbg_sv_p | dbg_tx_p);
 
 endmodule

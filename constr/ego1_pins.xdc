@@ -105,3 +105,11 @@ set_property -dict {PACKAGE_PIN F3 IOSTANDARD LVCMOS33} [get_ports {seg2[4]}]
 set_property -dict {PACKAGE_PIN E2 IOSTANDARD LVCMOS33} [get_ports {seg2[5]}]
 set_property -dict {PACKAGE_PIN D2 IOSTANDARD LVCMOS33} [get_ports {seg2[6]}]
 set_property -dict {PACKAGE_PIN H2 IOSTANDARD LVCMOS33} [get_ports {seg2[7]}]
+
+#-----------------------------------------------------------------------
+# 端到端延迟打点（2026-12-12 夜，v2）：只用 B17（J5 第 2 脚，AD2N_15）
+#   dbg_tx 低有效：40 µs 低脉冲 = 采样时刻，20 µs 低脉冲 = 帧字节起始
+#   ⚠️ A15（J5 第 3 脚）是 XADC 的 AD10P 模拟输入对引脚，板上作输出实测恒 0，
+#      不要再往 A15 分配调试输出。
+#-----------------------------------------------------------------------
+set_property -dict {PACKAGE_PIN B17 IOSTANDARD LVCMOS33} [get_ports dbg_tx]

@@ -92,6 +92,7 @@
 f–T 曲线 | **从未在板上实测**（闭环把 Tj 钉住，五档差 <0.1 K） | 审计 + `docs/07` |
 ±0.5 ℃ 偏差 | **未实测**（缺参考温度计） | `docs/07` §8 |
 采样缓冲 | **12-12 已加并板上验证**：`rtl/acquire/sample_fifo.v`，32 深环形 + `D` 回放；板上回放 32 帧、seq 连续、间隔恒 100 ms、与 3 s 前实时帧逐条相同 | `docs/05` 行 1b、`results/fifo_dump_1212b.csv` |
+**端到端延迟（实测）** | **87 µs**（采样完成 → 遥测帧首字节，50 次全部 86–87 µs）；采样 **10.0 Hz**；fan_pwm **24.4 kHz**、duty=500 时高 21 µs（≈51 %）；AM2302 每 **3.0 s** 一次事务 | `results/la_capture3.sr`、`.work/analyze3.py` |
 
 ---
 
@@ -133,6 +134,8 @@ f–T 曲线 | **从未在板上实测**（闭环把 Tj 钉住，五档差 <0.1 
 5. 以为 `Thermal.xpr` 被别的实例占用 → 实际是版本只读。
 6. 以为风扇蓝线可以悬空/斩 GND → 悬空 = 100 % 全速；斩 GND 会让 tach 失效。
 7. **`cmd_proc` 与 `frame_pack` 会互相等死锁**：frame_pack 发帧等 `cmd_busy` 落下、cmd_proc 回包等 `fb_busy` 落下，任何"回包同时插帧"都会永久卡死（12-12 发 `D` 实测：遥测全停、只能重烧）。已修：① dump 只在 `!cmd_busy && !frame_busy` 时插帧；② frame_pack 加 300 µs 超时放弃本帧。**以后任何"在命令回包期间启动发送"的新功能都要按这两条设计。**
+8. **A15（J5 第 3 脚，XADC 的 AD10P 模拟输入对）不能作 FPGA 输出**——12-12 夜实测：给它分配 `dbg_sample` 后波形恒 0，且**两次互换探头**（A15↔B17）确认是引脚本身无输出，不是接线。它只当 `fan_tach` 数字输入用过。**以后调试打点一律用 B17（J5 第 2 脚），多个打点信号靠脉宽/极性区分**（现为低有效：40 µs 低=采样、20 µs 低=帧字节）。
+9. **逻辑分析仪**：Saleae/CWAV `0925:3881`，本机用 `C:\Program Files (x86)\sigrok\PulseView\zadig.exe` 装 WinUSB 一次即可；PulseView 0.3 抓（1 MHz、8 通道），`.sr` 存 `results/`，用 `D:\KimiData\...\.venv\Scripts\python3.exe` + zipfile/numpy 解 `logic-1-1`（1 字节 8 通道，bit n = Dn）。已实测：**fan_pwm 24.4 kHz、duty=500 时高电平 51 %**（指标"PWM ≥20 kHz/≥8 bit"的板上证据）。
 
 ---
 
