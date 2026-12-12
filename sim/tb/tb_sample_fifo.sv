@@ -17,6 +17,7 @@ module tb_sample_fifo;
     reg [2:0]  wr_gear;
 
     reg        dump_req = 0;
+    reg        cmd_busy = 0;
     wire       dump_send, dump_active, dump_done;
     wire [31:0] rd_ts;
     wire signed [15:0] rd_tj, rd_text;
@@ -45,6 +46,7 @@ module tb_sample_fifo;
         .wr_en(wr_en), .wr_ts(wr_ts), .wr_tj(wr_tj), .wr_text(wr_text),
         .wr_rh(wr_rh), .wr_gear(wr_gear),
         .dump_req(dump_req), .frame_busy(frame_busy),
+        .cmd_busy(cmd_busy),
         .dump_send(dump_send), .dump_active(dump_active), .dump_done(dump_done),
         .rd_ts(rd_ts), .rd_tj(rd_tj), .rd_text(rd_text), .rd_rh(rd_rh),
         .rd_gear(rd_gear), .dump_cnt(dump_cnt)
@@ -94,6 +96,13 @@ module tb_sample_fifo;
         dump_req <= 1'b1;
         @(posedge clk);
         dump_req <= 1'b0;
+
+        // 回放中途让命令通道占住 UART（模拟 D 的 OK 回包/新命令插进来）：
+        // 回放必须让路，且一条都不能丢
+        repeat (30) @(posedge clk);
+        cmd_busy <= 1'b1;
+        repeat (40) @(posedge clk);
+        cmd_busy <= 1'b0;
 
         // 等 32 帧回放完（每帧 4 拍，留足余量）
         repeat (400) @(posedge clk);

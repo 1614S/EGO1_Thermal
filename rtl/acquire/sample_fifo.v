@@ -30,6 +30,7 @@ module sample_fifo (
     // 回放
     input  wire               dump_req,      // 单拍脉冲：开始回放
     input  wire               frame_busy,    // frame_pack.busy
+    input  wire               cmd_busy,      // cmd_proc.busy（回包期间不要插帧，否则互等）
     output reg                dump_send,     // 单拍：请 frame_pack 发一帧
     output reg                dump_active,   // 回放进行中（顶层据此屏蔽正常帧）
     output reg                dump_done,     // 单拍：回放结束
@@ -106,9 +107,9 @@ module sample_fifo (
                     st <= S_SEND3;
                 end
 
-                // 等总线空出来再发，避免与上一条/正常帧撞车
+                // 等总线空出来再发，避免与上一条/正常帧/命令回包撞车
                 S_SEND3: begin
-                    if (!frame_busy) begin
+                    if (!frame_busy && !cmd_busy) begin
                         dump_send <= 1'b1;
                         wcnt      <= 4'd0;
                         st        <= S_RISE3;
@@ -118,7 +119,9 @@ module sample_fifo (
                 // frame_pack 要到 send 的下一拍才拉 busy，等它起来（4 拍兜底）
                 S_RISE3: begin
                     if (frame_busy) st <= S_FALL3;
-                    else if (wcnt == 4'd4) st <= S_FALL3;
+                    // 没等到 busy 说明这一帧没被接收（比如正好撞上命令），回去重发，
+                    // 不能算作"已回放"——否则会悄悄少一条采样
+                    else if (wcnt == 4'd4) st <= S_SEND3;
                     else wcnt <= wcnt + 4'd1;
                 end
 

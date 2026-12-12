@@ -774,6 +774,7 @@ module ego1_thermal_top (
         .wr_gear     (gear),
         .dump_req    (cmd_dump_req),
         .frame_busy  (fb_busy),
+        .cmd_busy    (cmd_busy),
         .dump_send   (dump_send),
         .dump_active (dump_active),
         .dump_done   (dump_done),
@@ -1033,7 +1034,6 @@ module ego1_thermal_top (
     assign led[15:8] = heart[23:16];
 
 endmodule
-
 
 
 

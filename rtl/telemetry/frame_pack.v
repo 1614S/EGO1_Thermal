@@ -114,6 +114,12 @@ module frame_pack (
 
     reg [1:0] st;
     reg [4:0] idx;
+    // 发帧过程中 UART 被命令通道长期占住时的放弃计数。
+    //   cmd_proc 回包要等 fb_busy 落下，frame_pack 发帧又要等 cmd_busy 落下，
+    //   两者互等会永久卡死（2026-12-12 板上实测：发 D 之后遥测全停）。
+    //   超时就把这一帧丢掉、把 busy 放开，让命令通道先走完，下一帧再补。
+    localparam [16:0] HOLD_TIMEOUT = 17'd30000;   // 300 µs @100 MHz（字节间隔仅 87 µs）
+    reg [16:0] hold_cnt;
 
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
@@ -138,6 +144,7 @@ module frame_pack (
             p_r      <= 16'd0;
             age_r    <= 8'd0;
             flags_r  <= 8'd0;
+            hold_cnt <= 17'd0;
         end else begin
             case (st)
                 S_IDLE: begin
@@ -169,6 +176,7 @@ module frame_pack (
                 S_ISSUE: begin
                     tx_data  <= byte_at(idx);
                     tx_start <= 1'b1;
+                    hold_cnt <= 17'd0;
                     if ((idx >= 5'd2) && (idx <= 5'd29))
                         crc <= crc_step(crc, byte_at(idx));
                     st <= S_WAIT;
@@ -188,6 +196,11 @@ module frame_pack (
                             idx <= idx + 5'd1;
                             st  <= S_ISSUE;
                         end
+                    end else if (hold_cnt >= HOLD_TIMEOUT) begin
+                        busy <= 1'b0;          // 放弃本帧，别把整个系统拖死
+                        st   <= S_IDLE;
+                    end else begin
+                        hold_cnt <= hold_cnt + 17'd1;
                     end
                 end
 
@@ -197,4 +210,3 @@ module frame_pack (
     end
 
 endmodule
-

@@ -1,7 +1,7 @@
 Copyright 1986-2022 Xilinx, Inc. All Rights Reserved. Copyright 2022-2025 Advanced Micro Devices, Inc. All Rights Reserved.
 -------------------------------------------------------------------------------------------------------------------------------------------------
 | Tool Version     : Vivado v.2025.2 (win64) Build 6299465 Fri Nov 14 19:35:11 GMT 2025
-| Date             : Sat Dec 12 14:38:11 2026
+| Date             : Sat Dec 12 14:46:49 2026
 | Host             : DP-XCH running 64-bit major release  (build 9200)
 | Command          : report_power -file D:/.EGO1/.work/r_power.rpt
 | Design           : ego1_thermal_top
@@ -52,15 +52,15 @@ Table of Contents
 +--------------------------+-----------+----------+-----------+-----------------+
 | On-Chip                  | Power (W) | Used     | Available | Utilization (%) |
 +--------------------------+-----------+----------+-----------+-----------------+
-| Clocks                   |     0.011 |       10 |       --- |             --- |
-| Slice Logic              |     0.011 |    10596 |       --- |             --- |
-|   LUT as Logic           |     0.009 |     4878 |     20800 |           23.45 |
-|   CARRY4                 |     0.001 |      799 |      8150 |            9.80 |
-|   Register               |    <0.001 |     3189 |     41600 |            7.67 |
+| Clocks                   |     0.012 |       10 |       --- |             --- |
+| Slice Logic              |     0.011 |    10636 |       --- |             --- |
+|   LUT as Logic           |     0.009 |     4887 |     20800 |           23.50 |
+|   CARRY4                 |     0.001 |      803 |      8150 |            9.85 |
+|   Register               |    <0.001 |     3204 |     41600 |            7.70 |
 |   F7/F8 Muxes            |    <0.001 |      106 |     32600 |            0.33 |
 |   LUT as Distributed RAM |    <0.001 |       56 |      9600 |            0.58 |
 |   Others                 |     0.000 |       97 |       --- |             --- |
-| Signals                  |     0.011 |     7673 |       --- |             --- |
+| Signals                  |     0.010 |     7707 |       --- |             --- |
 | MMCM                     |     0.117 |        1 |         5 |           20.00 |
 | DSPs                     |     0.024 |       50 |        90 |           55.56 |
 | I/O                      |     0.030 |       60 |       210 |           28.57 |
@@ -157,11 +157,10 @@ Table of Contents
 |   u_clk_mgr      |     0.118 |
 |   u_cmd          |     0.011 |
 |   u_ext          |     0.003 |
-|   u_fmon         |     0.002 |
+|   u_fmon         |     0.003 |
 |   u_frame        |     0.001 |
 |   u_pi           |     0.002 |
 |   u_regs         |     0.002 |
-|   u_sfifo        |     0.001 |
 |   u_vfan         |     0.002 |
 |   u_vth          |     0.004 |
 |   u_xadc_fe      |     0.007 |
