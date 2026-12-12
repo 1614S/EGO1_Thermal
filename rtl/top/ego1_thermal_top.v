@@ -515,7 +515,25 @@ module ego1_thermal_top (
         end
     end
 
-    assign duty = fan_max ? 11'd1000 :
+    //------------------------------------------------------------------
+    // 加热环的被控对象可选（2026-12-08）：
+    //   sw[7]=0（丝印 SW0 关）→ 控 AM2302「环境温度」（原设计，电阻贴在传感器上）
+    //   sw[7]=1（丝印 SW0 开）→ 控芯片结温：电阻已改贴在 FPGA 封装上，
+    //                          反馈改用片内 XADC，风扇固定基础转速
+    // 前馈基准 t_room：芯片模式直接给 sp（使 (sp-room)=0 → 前馈为 0），
+    //   因为原来 22 duty/K 是按"电阻+传感器"标定的，套到芯片上会严重过冲；
+    //   芯片环交给 PI 自己找稳态。
+    //------------------------------------------------------------------
+    // 注意：不能用 sw[4]——它是自检图案开关（拨上数码管显示 1.234）
+    wire chip_heat_mode = sw[7];
+    wire signed [15:0] hl_fb    = chip_heat_mode ? tj_filt : text_filt;
+    wire signed [15:0] hl_troom = chip_heat_mode ? setpoint : text_filt;
+    localparam [10:0] FAN_BASE_DUTY = 11'd500;   // 芯片模式下风扇固定 50 %，提供基础散热
+
+    // 芯片加热模式下风扇固定基础转速（不参与调节，避免与加热环互相打架）；
+    // 否则仍走原来的"告警强制 100 % / 手动 / PI"三级选择。
+    assign duty = chip_heat_mode ? FAN_BASE_DUTY :
+                  fan_max ? 11'd1000 :
                   (control[1] ? duty_man : fan_duty_hy);
 
     // 执行器线性化：PI 的 0…1000 映射到风扇的 6%…100%，跳过 0–6% 的死区。
@@ -586,9 +604,9 @@ module ego1_thermal_top (
         .clk      (clk_sys),
         .rst_n    (rst_sys_n),
         .update   (sample_valid),
-        .t_ext    (text_filt),
-        .t_room   (16'sd6400),       // 室温参考 25.0 ℃（前馈基准；未单独测室温时的保守假设）
-        .sp_ext   (setpoint_ext),
+        .t_ext    (hl_fb),
+        .t_room   (hl_troom),        // 芯片模式给 sp（前馈=0）；环境模式用实测室温
+        .sp_ext   (chip_heat_mode ? setpoint : setpoint_ext),
         // 2026-11-22 二次整定：实测热耦合远差于仿真，原 Kp=2 / Ki=0.02 太软，
         //   SE=40 时占空比长期停在 20 % 多、稳态掉到 36~37 ℃。
         //   改为激进 PI：Kp=16 duty/℃、Ki=2.0 duty/(℃·样本)（≈ 20 duty/s per K），
