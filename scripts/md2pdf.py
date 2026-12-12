@@ -25,6 +25,7 @@ md2pdf.py —— 把设计报告 markdown 转成提交用的 PDF
 
 import argparse
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -105,6 +106,9 @@ def main():
     ap.add_argument("-o", "--out", required=True, help="输出 PDF")
     ap.add_argument("--title", default="", help="覆盖 <title>")
     ap.add_argument("--clean", action="store_true", help="删除中间 HTML")
+    ap.add_argument("--html-only", action="store_true",
+                    help="只生成中间 HTML 就退出（沙箱里浏览器打不出 PDF 时，"
+                         "再在普通终端里跑一次 --print-to-pdf）")
     args = ap.parse_args()
 
     try:
@@ -132,6 +136,8 @@ def main():
     html_path = os.path.splitext(md_path)[0] + ".html"
     open(html_path, "w", encoding="utf-8").write(html)
     print("HTML -> %s" % html_path)
+    if args.html_only:
+        return 0
 
     browser = find_browser()
     if browser is None:
@@ -140,19 +146,34 @@ def main():
 
     out_path = os.path.abspath(args.out)
     os.makedirs(os.path.dirname(out_path) or ".", exist_ok=True)
+    # 每次用全新的 user-data-dir：Edge 默认配置目录被占用、或上一次打印残留的锁
+    # 都会让 headless 静默失败（out 不生成、exit=0、stderr 为空）。
+    prof_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                            ".work", "_bp_%d" % os.getpid())
+    shutil.rmtree(prof_dir, ignore_errors=True)
+    os.makedirs(prof_dir, exist_ok=True)
+    # 先删旧 PDF：否则打印失败时"文件存在且够大"的检查会被旧文件骗过去（踩过）。
+    if os.path.exists(out_path):
+        os.remove(out_path)
     cmd = [
         browser,
         "--headless=new",
         "--disable-gpu",
         "--no-pdf-header-footer",
+        "--user-data-dir=%s" % prof_dir,
         "--print-to-pdf=%s" % out_path,
         "file:///" + html_path.replace("\\", "/"),
     ]
+    manual = '"%s" --headless=new --disable-gpu --no-pdf-header-footer ' \
+             '--user-data-dir="%s" --print-to-pdf="%s" "file:///%s"' % (
+                 browser, prof_dir, out_path, html_path.replace("\\", "/"))
     print("调用浏览器打印……")
-    r = subprocess.run(cmd, capture_output=True, timeout=180)
+    # 不用管道捕获子进程输出：沙箱/受限环境里子进程拿不到管道句柄会直接失败
+    # （表现为 exit=0、无 stderr、没有 PDF）。DEVNULL 就够了。
+    r = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=180)
     if not os.path.exists(out_path) or os.path.getsize(out_path) < 1000:
-        print("PDF 生成失败（exit=%d）" % r.returncode, file=sys.stderr)
-        print(r.stderr.decode("utf-8", "ignore")[-800:], file=sys.stderr)
+        print("PDF 生成失败（exit=%d），HTML 保留在 %s" % (r.returncode, html_path), file=sys.stderr)
+        print("可手动执行：\n" + manual, file=sys.stderr)
         return 5
 
     size = os.path.getsize(out_path)
