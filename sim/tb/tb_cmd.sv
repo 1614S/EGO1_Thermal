@@ -23,6 +23,7 @@ module tb_cmd;
     wire [5:0] wr_addr;
     wire [31:0] wr_data;
     wire [15:0] n_cmd, n_err, n_cal;
+    wire       dump_req;
 
     reg signed [15:0] tj_raw = 16'sd12544;
     reg signed [15:0] tj_f   = 16'sd12800;
@@ -47,11 +48,18 @@ module tb_cmd;
         end
     end
 
+    // 抓 dump_req 脉冲个数（D 命令回放采样缓冲）
+    integer n_dump = 0;
+    always @(posedge clk) begin
+        if (rst_n && dump_req) n_dump = n_dump + 1;
+    end
+
     cmd_proc u (
         .clk(clk), .rst_n(rst_n),
         .rx_valid(rx_valid), .rx_byte(rx_byte),
         .tx_busy(1'b0), .tx_start(tx_start), .tx_data(tx_data), .busy(busy),
         .wr_en(wr_en), .wr_addr(wr_addr), .wr_data(wr_data),
+        .dump_req(dump_req),
         .tj_f(tj_f), .setpoint(16'sd12800), .duty(11'd204), .gear(3'd3), .state(2'd0),
         .tj_raw(tj_raw), .cal_a(16'd4096), .cal_b(16'sd0),
         .n_cmd(n_cmd), .n_err(n_err), .n_cal(n_cal)
@@ -120,6 +128,15 @@ module tb_cmd;
         `CHK_NEAR(cap[0][15:0], 4096.0, 8.0, "CA=1.0 → Q4.12 应为 4096")
         `CHK_NEAR($signed(cap[1][15:0]), 128.0, 4.0, "CB=0.5 ℃ → Q8.8 应为 128")
         $display("  CA=1.0 → %0d   CB=0.5 → %0d", cap[0][15:0], $signed(cap[1][15:0]));
+
+        // ---- D → 打一拍 dump_req + 回 OK，且不写任何寄存器 ----
+        nwr  = 0;
+        nrep = 0;
+        n_dump = 0;
+        send_str("D", 1);
+        `CHK(n_dump == 1, "D 命令应恰好产生一个 dump_req 脉冲")
+        `CHK(nwr == 0, "D 命令不应写寄存器")
+        `CHK(nrep >= 2 && rep[0] == "O" && rep[1] == "K", "D 命令应回 OK")
 
         `DONE("tb_cmd")
     end

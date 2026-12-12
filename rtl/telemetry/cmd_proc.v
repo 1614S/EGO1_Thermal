@@ -5,6 +5,8 @@
 // 命令（大小写不敏感，CR 或 LF 结尾）：
 //   ?          状态行：T=45.0 A=25.0 S=50.0 D=0204 G=3 ST=0
 //              （T=结温、A=AM2302 环境温度、duty 固定 4 位满量程 1000）
+//   D          回放采样缓冲：把最近 32 条采样按"最旧→最新"逐帧发出来
+//              （回放帧就是标准遥测帧，靠 ts 不再递增识别；见 sample_fifo.v）
 //   S=50.0     设目标温度（℃）
 //   KP=200     设 Kp（duty/℃，可带小数）
 //   KI=1.0     设 Ki（duty/(℃·样本)）
@@ -34,6 +36,7 @@ module cmd_proc (
     output reg                tx_start,
     output reg         [7:0]  tx_data,
     output reg                busy,
+    output reg                dump_req,        // 单拍脉冲：请求回放采样缓冲
     output reg                wr_en,
     output reg         [5:0]  wr_addr,
     output reg  [31:0]        wr_data,
@@ -60,7 +63,8 @@ module cmd_proc (
 
     localparam [3:0] C_Q = 4'd0, C_Z = 4'd1, C_R = 4'd2, C_S = 4'd3,
                      C_KP = 4'd4, C_KI = 4'd5, C_RT = 4'd6,
-                     C_CA = 4'd7, C_CB = 4'd8, C_SE = 4'd9, C_BAD = 4'd15;
+                     C_CA = 4'd7, C_CB = 4'd8, C_SE = 4'd9, C_D = 4'd10,
+                     C_BAD = 4'd15;
 
     reg [2:0]  st;
     reg [7:0]  lbuf [0:23];
@@ -188,6 +192,7 @@ module cmd_proc (
             tx_start <= 1'b0;
             tx_data  <= 8'd0;
             busy     <= 1'b0;
+            dump_req <= 1'b0;
             tx_gap   <= 1'b0;
             wr_en    <= 1'b0;
             wr_addr  <= 6'd0;
@@ -210,6 +215,7 @@ module cmd_proc (
         end else begin
             tx_start <= 1'b0;
             wr_en    <= 1'b0;
+            dump_req <= 1'b0;
 
             if (wr2_pend) begin
                 wr_en    <= 1'b1;
@@ -262,6 +268,8 @@ module cmd_proc (
                         code <= C_CA; nstart <= 5'd3; st <= S_NUM;   // CA=
                     end else if (lbuf[0] == 8'h43 && lbuf[1] == 8'h42 && lbuf[2] == 8'h3D) begin
                         code <= C_CB; nstart <= 5'd3; st <= S_NUM;   // CB=
+                    end else if (lbuf[0] == 8'h44 && blen == 5'd1) begin
+                        code <= C_D;  st <= S_ACT;                   // D：回放采样缓冲
                     end else begin
                         code <= C_BAD; st <= S_ACT;
                     end
@@ -441,6 +449,10 @@ module cmd_proc (
                             wr_data <= {16'd0, to_q88(v_int, v_frac)};
                             put_ok;
                         end
+                        C_D: begin
+                            dump_req <= 1'b1;                      // 单拍脉冲，交给 sample_fifo
+                            put_ok;
+                        end
                         default: put_err;
                     endcase
 
@@ -480,7 +492,6 @@ module cmd_proc (
     end
 
 endmodule
-
 
 
 

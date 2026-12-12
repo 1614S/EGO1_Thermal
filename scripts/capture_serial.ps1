@@ -1,4 +1,4 @@
-﻿<#
+<#
 capture_serial.ps1 —— 读 EGO1 的 32 字节遥测帧 → CSV（不依赖 pyserial）
 
 为什么用 PowerShell 的 SerialPort 类：这台机器上没装 pyserial，
@@ -18,6 +18,7 @@ param(
     [int]$Baud = 115200,
     [int]$Seconds = 60,
     [string]$Csv = "",
+    [string]$SendCmd = "",      # 打开串口后先发一条 ASCII 命令（如 "D" 回放采样缓冲）
     [switch]$Quiet
 )
 
@@ -39,6 +40,13 @@ $sp = New-Object System.IO.Ports.SerialPort $Port, $Baud, "None", 8, "One"
 $sp.ReadTimeout = 500
 $sp.Open()
 if (-not $Quiet) { Write-Host "已打开 $Port @ $Baud，采集 $Seconds 秒..." }
+
+# 需要触发板上动作（D 回放 / ? 读状态 / R 清报警）时用 -SendCmd
+if ($SendCmd -ne "") {
+    Start-Sleep -Milliseconds 300
+    $sp.Write($SendCmd + "`r")
+    if (-not $Quiet) { Write-Host "已发送命令：$SendCmd" }
+}
 
 $buf = New-Object System.Collections.Generic.List[byte]
 $rows = New-Object System.Collections.Generic.List[string]
@@ -134,4 +142,3 @@ if ($nFrame -gt 0) {
     Write-Host ("Tj 范围     : {0:F2} … {1:F2} ℃" -f $tjMin, $tjMax)
 }
 if ($nFrame -eq 0) { Write-Host "没有收到任何有效帧 —— 检查波特率/接线/bitstream 是否已下载" }
-

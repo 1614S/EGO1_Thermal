@@ -743,6 +743,47 @@ module ego1_thermal_top (
     wire [7:0]  fb_tx_data, cmd_tx_data;
     wire        fb_busy, cmd_busy;
     reg  [2:0]  send_d;
+    wire        cmd_dump_req;
+
+    //------------------------------------------------------------------
+    // 采样缓冲（赛题内容-1「带时间戳写入采样缓冲」）
+    //   写入：每条正常遥测帧真正被 frame_pack 接收的那一拍写一条，
+    //         字段与帧同源，回放出来的东西能和当时的帧逐字段对上。
+    //   回放：D 命令 → cmd_proc 打一拍 dump_req → 这里按"最旧→最新"发 32 帧。
+    //   回放期间屏蔽正常帧（dump_active），否则两路帧会交错。
+    //------------------------------------------------------------------
+    wire               dump_send, dump_active, dump_done;
+    wire        [31:0] d_ts;
+    wire signed [15:0] d_tj, d_text;
+    wire        [15:0] d_rh;
+    wire        [2:0]  d_gear;
+    wire        [5:0]  dump_cnt;
+
+    wire frame_norm_send = send_d[2] & ~cmd_busy;
+    wire fifo_wr         = frame_norm_send & ~fb_busy & ~dump_active;
+    wire frame_send_eff  = dump_active ? dump_send : frame_norm_send;
+
+    sample_fifo u_sfifo (
+        .clk         (clk_sys),
+        .rst_n       (rst_sys_n),
+        .wr_en       (fifo_wr),
+        .wr_ts       (ts_ms),
+        .wr_tj       (tj_filt),
+        .wr_text     (text_filt),
+        .wr_rh       (rh_s),
+        .wr_gear     (gear),
+        .dump_req    (cmd_dump_req),
+        .frame_busy  (fb_busy),
+        .dump_send   (dump_send),
+        .dump_active (dump_active),
+        .dump_done   (dump_done),
+        .rd_ts       (d_ts),
+        .rd_tj       (d_tj),
+        .rd_text     (d_text),
+        .rd_rh       (d_rh),
+        .rd_gear     (d_gear),
+        .dump_cnt    (dump_cnt)
+    );
 
     // 命令回复优先占用 UART（人敲命令的频率远低于 10 Hz 遥测）
     //
@@ -778,6 +819,7 @@ module ego1_thermal_top (
         .tx_start (cmd_tx_start),
         .tx_data  (cmd_tx_data),
         .busy     (cmd_busy),
+        .dump_req (cmd_dump_req),
         .wr_en    (cmd_wr_en),
         .wr_addr  (cmd_wr_addr),
         .wr_data  (cmd_wr_data),
@@ -807,24 +849,25 @@ module ego1_thermal_top (
             seq    <= 16'd0;
         end else begin
             send_d <= {send_d[1:0], sample_valid};
-            if (send_d[2]) seq <= seq + 16'd1;
+            // 回放帧也要占序号，否则主机看到 32 条同 seq 会判成"重复帧"
+            if (dump_active ? dump_send : send_d[2]) seq <= seq + 16'd1;
         end
     end
 
     frame_pack u_frame (
         .clk      (clk_sys),
         .rst_n    (rst_sys_n),
-        .send     (send_d[2] & ~cmd_busy),      // 命令回复期间丢弃这一帧，避免字节交织
+        .send     (frame_send_eff),             // 命令回复期间丢弃这一帧，避免字节交织
         .seq_in   (seq),
-        .ts_in    (ts_ms),
-        .tj_in    (tj_filt),
-        .text_in  (text_filt),
-        .rh_in    (rh_s),
+        .ts_in    (dump_active ? d_ts   : ts_ms),
+        .tj_in    (dump_active ? d_tj   : tj_filt),
+        .text_in  (dump_active ? d_text : text_filt),
+        .rh_in    (dump_active ? d_rh   : rh_s),
         .tset_in  (setpoint),
         .tset_ext_in (setpoint_ext),            // 环境温度设定值（byte28-29）
         .duty_in  (duty),
         .duty_heat_in(duty_ext),                // 加热占空比（byte20/21 高位）
-        .gear_in  (gear),
+        .gear_in  (dump_active ? d_gear : gear),
         .state_in (state),
         .f_in     (f_meas),
         .p_in     (p_est),
@@ -990,9 +1033,6 @@ module ego1_thermal_top (
     assign led[15:8] = heart[23:16];
 
 endmodule
-
-
-
 
 
 
