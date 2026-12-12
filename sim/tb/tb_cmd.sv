@@ -138,6 +138,30 @@ module tb_cmd;
         `CHK(nwr == 0, "D 命令不应写寄存器")
         `CHK(nrep >= 2 && rep[0] == "O" && rep[1] == "K", "D 命令应回 OK")
 
+        // ---- G=4 → 写 GEAR_MAN(0x05) = 4；G=9 越界按 4 处理 ----
+        nwr = 0;
+        send_str("G=4", 3);
+        `CHK(nwr >= 1, "G= 应产生一次寄存器写")
+        `CHK(cap[0][37:32] == 6'h05, "G= 应写 GEAR_MAN(0x05)")
+        `CHK(cap[0][31:0] == 32'd4, "G=4 应写入档位 4")
+
+        nwr = 0;
+        send_str("G=9", 3);
+        `CHK(nwr >= 1, "G=9 应产生一次寄存器写")
+        `CHK(cap[0][31:0] == 32'd4, "G=9 越界应按 4 处理")
+
+        // ---- L=15 → 写 SCRATCH(0x1F)，bit4 覆盖使能 + 低 4 位级数 ----
+        nwr = 0;
+        send_str("L=15", 4);
+        `CHK(nwr >= 1, "L= 应产生一次寄存器写")
+        `CHK(cap[0][37:32] == 6'h1F, "L= 应写 SCRATCH(0x1F)")
+        `CHK((cap[0][31:0] & 32'h1F) == 32'h1F, "L=15 应得 bit4=1 + 级数 15")
+
+        nwr = 0;
+        send_str("L=20", 4);
+        `CHK(nwr >= 1, "L=20 应产生一次寄存器写")
+        `CHK((cap[0][31:0] & 32'h1F) == 32'h1F, "L=20 越界应按 15 处理")
+
         `DONE("tb_cmd")
     end
 endmodule

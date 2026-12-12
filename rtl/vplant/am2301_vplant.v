@@ -57,7 +57,14 @@ module am2301_vplant #(
     // ℃×10 = µK / 100000。常数除法会被综合成"乘高位 + 修正"的长进位链
     // （实测 21 级 CARRY4、单周期 −12.8 ns），改成 Q32 倒数乘法：1/1e5 ≈ 42950/2^32
     wire signed [31:0] ta_err = ta_uk + $signed({1'b0, `VP_AM2301_OFF_UK});
-    wire signed [47:0] t10_w  = ($signed(ta_err) * 48'sd42950) >>> 32;
+    // 2026-12-12：ta_uk → 加法 → 32×48 乘法 → 移位 原来挤在一拍里，实测 19 级、10.06 ns
+    // 超时 -0.062 ns。ta_uk 是虚拟环境温度，变化极慢，多打一拍没有副作用。
+    reg  signed [31:0] ta_err_r;
+    always @(posedge clk) begin
+        if (!rst_n)       ta_err_r <= 32'sd0;
+        else if (tick_us) ta_err_r <= ta_err;
+    end
+    wire signed [47:0] t10_w  = ($signed(ta_err_r) * 48'sd42950) >>> 32;
 
     // 两级流水：℃×10 打一拍，帧内容再打一拍（ta_uk 变化极慢，滞后 1 µs 无影响）
     reg  signed [31:0] t10_r;
@@ -178,6 +185,5 @@ module am2301_vplant #(
     end
 
 endmodule
-
 
 

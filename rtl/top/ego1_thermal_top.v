@@ -404,17 +404,23 @@ module ego1_thermal_top (
 
     wire        [10:0] ff_base_c = (ff_calc_r >= 32'sd1000) ? 11'd1000 :
                                    (ff_calc_r <= 32'sd0)    ? 11'd0    : ff_calc_r[10:0];
-    wire        [19:0] ff_sc_mul = ff_base_c * ff_scale_q8;   // 11×9
+    // 前馈这一条原来是 mux→乘法→移位→限幅 全在一个周期，100 MHz 下余量只够到 -0.155 ns
+    // （2026-12-12 实测最差路径 ff_calc_r[7] → ff_duty_r[9]）。前馈本身是慢路径，
+    // 在这里插一级寄存器，把组合深度砍半；滞后一拍对 100 ms 的采样周期无影响。
+    reg  [10:0] ff_base_r;
+    wire        [19:0] ff_sc_mul = ff_base_r * ff_scale_q8;   // 11×9
     wire        [10:0] ff_duty_c = (ff_sc_mul[18:8] > 11'd1000) ? 11'd1000 : ff_sc_mul[18:8];
 
     always @(posedge clk_sys or negedge rst_sys_n) begin
         if (!rst_sys_n) begin
             ff_dt_r   <= 17'sd0;
             ff_calc_r <= 32'sd0;
+            ff_base_r <= 11'd0;
             ff_duty_r <= 11'd0;
         end else begin
             ff_dt_r   <= ff_dt;
             ff_calc_r <= (ff_dt_r <= 0) ? 32'sd0 : ff_calc;
+            ff_base_r <= ff_base_c;
             ff_duty_r <= ff_duty_c;
         end
     end
@@ -631,11 +637,11 @@ module ego1_thermal_top (
     //------------------------------------------------------------------
     wire [15:0] act_cnt;
 
-    heat_load_gen u_load (
+    (* dont_touch = "yes" *) heat_load_gen u_load (
         .clk    (clk_core),
         .rst_n  (rst_sys_n),
         .enable (load_en & control[3]),
-        .level  (sw[3:0]),
+        .level  (scratch[4] ? scratch[3:0] : sw[3:0]),   // L= 命令可在板上定量设级数
         .act    (act_cnt)
     );
 
@@ -744,6 +750,24 @@ module ego1_thermal_top (
     wire        fb_busy, cmd_busy;
     reg  [2:0]  send_d;
     wire        cmd_dump_req;
+
+    //------------------------------------------------------------------
+    // 自热负载活动指示（遥测 flags 的 bit7）
+    //   这个 consumer 是必须的：u_load 的 act 若不接到任何地方，
+    //   综合器会把整块 2048 个触发器当死逻辑删掉（2026-12-12 实测，
+    //   u_load 只剩 50 个 FF，自热完全消失）。
+    //------------------------------------------------------------------
+    reg  [15:0] act_d;
+    reg         load_run;
+    always @(posedge clk_sys or negedge rst_sys_n) begin
+        if (!rst_sys_n) begin
+            act_d    <= 16'd0;
+            load_run <= 1'b0;
+        end else if (sample_valid) begin
+            act_d    <= act_cnt;
+            load_run <= (act_cnt != act_d);   // 这 100 ms 内有没有翻转
+        end
+    end
 
     //------------------------------------------------------------------
     // 采样缓冲（赛题内容-1「带时间戳写入采样缓冲」）
@@ -873,7 +897,8 @@ module ego1_thermal_top (
         .f_in     (f_meas),
         .p_in     (p_est),
         .age_in   (ext_age[7:0]),
-        .flags_in ({6'd0, drp_err, alarm}),          // bit2(堵转) 已随 TACH 删除，恒 0
+        // bit7 = 自热负载正在翻转（负载是否真的在跑，一眼可见）
+        .flags_in ({load_run, 5'd0, drp_err, alarm}),  // bit2(堵转) 已随 TACH 删除，恒 0
         .tx_start (fb_tx_start),
         .tx_data  (fb_tx_data),
         .tx_busy  (tx_busy | cmd_busy),
@@ -1031,11 +1056,10 @@ module ego1_thermal_top (
     assign led[3]    = ~locked;
     assign led[6:4]  = gear;              // 档位（3 bit）；led[7] 单独给风扇故障
     assign led[7]    = ext_sat;           // 加热输出饱和指示（原 TACH 堵转灯已删）
-    assign led[15:8] = heart[23:16];
+    // led[15] = 自热负载活动指示：物理引脚锚点。
+    // 只挂遥测 flags 时，综合器仍把整块负载删掉（2026-12-12 实测，
+    // u_load 只剩 146 个 FF / 应为 2048）。接引脚后这条通路无法被优化掉。
+    assign led[15]   = act_cnt[15];       // 负载在跑就会慢速闪烁
+    assign led[14:8] = heart[23:17];
 
 endmodule
-
-
-
-
-

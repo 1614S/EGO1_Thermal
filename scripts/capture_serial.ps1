@@ -19,6 +19,7 @@ param(
     [int]$Seconds = 60,
     [string]$Csv = "",
     [string]$SendCmd = "",      # 打开串口后先发一条 ASCII 命令（如 "D" 回放采样缓冲）
+    [string[]]$SendAt = @(),    # 定时发命令，格式 "秒:命令"，如 "0:G=0","360:G=1"（f–T 扫描用）
     [switch]$Quiet
 )
 
@@ -48,8 +49,27 @@ if ($SendCmd -ne "") {
     if (-not $Quiet) { Write-Host "已发送命令：$SendCmd" }
 }
 
+# 定时命令表（f–T 扫描/调频测试）：到点自动发，不需要人守着敲键盘
+$pending = New-Object System.Collections.Generic.List[object]
+foreach ($s in $SendAt) {
+    $p = $s.Split(':', 2)
+    if ($p.Count -eq 2) {
+        $pending.Add([pscustomobject]@{ T = [double]$p[0]; Cmd = $p[1]; Sent = $false })
+    }
+}
+$pending = $pending | Sort-Object T
+
 $buf = New-Object System.Collections.Generic.List[byte]
 $rows = New-Object System.Collections.Generic.List[string]
+
+# "边采边写"：每帧直接追加到 CSV，这样采集过程中就能用另一个进程读文件盯温度。
+# （原来是跑完才落盘，长采集期间完全看不见，无法做超温保护）
+$hdr = "t_s,tj_c,text_c,rh_pct,tset_c,duty,gear,state,f_mhz,p_mw,age,flags,seq,tset_ext_c,duty_heat"
+if ($Csv -ne "") {
+    $dir0 = Split-Path -Parent $Csv
+    if ($dir0 -and -not (Test-Path $dir0)) { New-Item -ItemType Directory -Path $dir0 -Force | Out-Null }
+    Set-Content -Path $Csv -Value $hdr -Encoding utf8
+}
 $nFrame = 0; $nCrc = 0; $nHdr = 0; $nSeqJump = 0
 $lastSeq = -1
 $tjMin = 999.0; $tjMax = -999.0
@@ -63,6 +83,14 @@ function Q8_8([int]$lo, [int]$hi) {
 }
 
 while ($sw.Elapsed.TotalSeconds -lt $Seconds) {
+    foreach ($p in $pending) {
+        if (-not $p.Sent -and $sw.Elapsed.TotalSeconds -ge $p.T) {
+            $sp.Write($p.Cmd + "`r")
+            $p.Sent = $true
+            if (-not $Quiet) { Write-Host ("[{0,6:F1}s] 发送 {1}" -f $sw.Elapsed.TotalSeconds, $p.Cmd) }
+        }
+    }
+
     $chunk = New-Object byte[] 512
     $n = 0
     try { $n = $sp.Read($chunk, 0, 512) } catch { $n = 0 }
@@ -114,8 +142,10 @@ while ($sw.Elapsed.TotalSeconds -lt $Seconds) {
         if ($tj -lt $tjMin) { $tjMin = $tj }
         if ($tj -gt $tjMax) { $tjMax = $tj }
 
-        $rows.Add(("{0:F2},{1:F2},{2:F2},{3:F1},{4:F2},{5},{6},{7},{8:F1},{9},{10},{11},{12},{13:F2},{14}" -f `
-            $trel, $tj, $text, $rh, $tset, $duty, $gear, $state, $fq, $p, $age, $flags, $seq, $tsetE, $dutyH))
+        $line = ("{0:F2},{1:F2},{2:F2},{3:F1},{4:F2},{5},{6},{7},{8:F1},{9},{10},{11},{12},{13:F2},{14}" -f `
+            $trel, $tj, $text, $rh, $tset, $duty, $gear, $state, $fq, $p, $age, $flags, $seq, $tsetE, $dutyH)
+        $rows.Add($line)
+        if ($Csv -ne "") { Add-Content -Path $Csv -Value $line -Encoding utf8 }
 
         if (-not $Quiet -and ($nFrame % 10) -eq 0) {
             Write-Host ("帧{0,4}  T={1,6:F2}℃  Tset={2:F1}  TEXT={3:F2}  RH={4:F1}%  duty={5,3}  SE={6:F1}  Hduty={7,4}  gear={8}  f={9:F1}MHz  P={10}mW  state={11}" -f `
@@ -125,13 +155,8 @@ while ($sw.Elapsed.TotalSeconds -lt $Seconds) {
 }
 $sp.Close()
 
-if ($Csv -ne "") {
-    $dir = Split-Path -Parent $Csv
-    if ($dir -and -not (Test-Path $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
-    "t_s,tj_c,text_c,rh_pct,tset_c,duty,gear,state,f_mhz,p_mw,age,flags,seq,tset_ext_c,duty_heat" | Set-Content -Path $Csv -Encoding utf8
-    $rows | Add-Content -Path $Csv -Encoding utf8
-    if (-not $Quiet) { Write-Host "CSV -> $Csv ($($rows.Count) 行)" }
-}
+# 每帧已增量写入，这里只报总数
+if ($Csv -ne "" -and -not $Quiet) { Write-Host "CSV -> $Csv ($($rows.Count) 行)" }
 
 Write-Host ""
 Write-Host "==== 汇总 ===="

@@ -7,6 +7,9 @@
 //              （T=结温、A=AM2302 环境温度、duty 固定 4 位满量程 1000）
 //   D          回放采样缓冲：把最近 32 条采样按"最旧→最新"逐帧发出来
 //              （回放帧就是标准遥测帧，靠 ts 不再递增识别；见 sample_fifo.v）
+//   G=3        直接设档位 0…4（25/50/75/100/150 MHz），用于 f–T 曲线与调频测试
+//   L=15       从软件设自热负载级数 0…15（覆盖拨码 sw[3:0]）
+//              scratch(0x1F) = {bit4=使能, bit3:0=级数}；拨码全 OFF 时也能做定量实验
 //   S=50.0     设目标温度（℃）
 //   KP=200     设 Kp（duty/℃，可带小数）
 //   KI=1.0     设 Ki（duty/(℃·样本)）
@@ -58,15 +61,18 @@ module cmd_proc (
     output reg         [15:0] n_err,
     output reg         [15:0] n_cal
 );
-    localparam [2:0] S_RX = 3'd0, S_DISP = 3'd1, S_NUM = 3'd2,
-                     S_ACT = 3'd3, S_SEND = 3'd4, S_FMT = 3'd5, S_FMT2 = 3'd6;
+    // Q8.8 换算拆两级流水后，需要两个额外的等待态
+    localparam [3:0] S_RX = 4'd0, S_DISP = 4'd1, S_NUM = 4'd2,
+                     S_ACT = 4'd3, S_SEND = 4'd4, S_FMT = 4'd5, S_FMT2 = 4'd6,
+                     S_Q1 = 4'd7, S_Q2 = 4'd8;
 
     localparam [3:0] C_Q = 4'd0, C_Z = 4'd1, C_R = 4'd2, C_S = 4'd3,
                      C_KP = 4'd4, C_KI = 4'd5, C_RT = 4'd6,
                      C_CA = 4'd7, C_CB = 4'd8, C_SE = 4'd9, C_D = 4'd10,
+                     C_G = 4'd11, C_L = 4'd12,
                      C_BAD = 4'd15;
 
-    reg [2:0]  st;
+    reg [3:0]  st;
     reg [7:0]  lbuf [0:23];
     reg [4:0]  blen;
     reg [7:0]  rbuf [0:55];
@@ -78,6 +84,12 @@ module cmd_proc (
 
     reg [15:0] v_int, v_frac;
     reg        v_dot, v_any;
+
+    // Q8.8 换算流水：v_int/v_frac →（×10 加）→ m1_r →（×6554 移位）→ q88_r
+    // 原来两级乘法挤在 S_ACT 一拍里，实测 12 级逻辑（DSP+6×CARRY4）、10.0 ns
+    // 超时 -0.023 ns。命令是人手敲的，多两拍完全无所谓。
+    reg [31:0] m1_r;
+    reg [15:0] q88_r;
 
     reg signed [15:0] ref_q;      // 参考温度（RT= 设定），由主机侧算标定时用
 
@@ -208,6 +220,8 @@ module cmd_proc (
             v_frac   <= 16'd0;
             v_dot    <= 1'b0;
             v_any    <= 1'b0;
+            m1_r     <= 32'd0;
+            q88_r    <= 16'd0;
             ref_q    <= 16'sd6400;
             wr2_pend <= 1'b0;
             wr2_addr <= 6'd0;
@@ -270,6 +284,10 @@ module cmd_proc (
                         code <= C_CB; nstart <= 5'd3; st <= S_NUM;   // CB=
                     end else if (lbuf[0] == 8'h44 && blen == 5'd1) begin
                         code <= C_D;  st <= S_ACT;                   // D：回放采样缓冲
+                    end else if (lbuf[0] == 8'h47 && lbuf[1] == 8'h3D) begin
+                        code <= C_G;  nstart <= 5'd2; st <= S_NUM;   // G=n：直接设档位
+                    end else if (lbuf[0] == 8'h4C && lbuf[1] == 8'h3D) begin
+                        code <= C_L;  nstart <= 5'd2; st <= S_NUM;   // L=n：软件设负载级数
                     end else begin
                         code <= C_BAD; st <= S_ACT;
                     end
@@ -299,8 +317,20 @@ module cmd_proc (
                         end
                         nk <= nk + 5'd1;
                     end else begin
-                        st <= S_ACT;
+                        st <= S_Q1;          // 先把换算走完两级流水再进 S_ACT
                     end
+                end
+
+                // Q8.8 换算第 1 级：×(10) + 小数位
+                S_Q1: begin
+                    m1_r <= {16'd0, v_int} * 32'd10 + {16'd0, v_frac};
+                    st   <= S_Q2;
+                end
+
+                // Q8.8 换算第 2 级：×25.6 并取高字节（6554/256 ≈ 25.6）
+                S_Q2: begin
+                    q88_r <= (m1_r * 32'd6554) >> 8;
+                    st    <= S_ACT;
                 end
 
                 // 格式化第 1 拍：Q8.8 → 0.1 ℃ 单位（只做一次乘加）
@@ -412,29 +442,29 @@ module cmd_proc (
                         C_S: begin
                             wr_en   <= 1'b1;
                             wr_addr <= 6'h04;
-                            wr_data <= {16'd0, to_q88(v_int, v_frac)};
+                            wr_data <= {16'd0, q88_r};
                             put_ok;
                         end
                         C_SE: begin
                             wr_en   <= 1'b1;
                             wr_addr <= 6'h0E;                     // 环境温度闭环目标值
-                            wr_data <= {16'd0, to_q88(v_int, v_frac)};
+                            wr_data <= {16'd0, q88_r};
                             put_ok;
                         end
                         C_KP: begin
                             wr_en   <= 1'b1;
                             wr_addr <= 6'h07;
-                            wr_data <= {16'd0, to_q88(v_int, v_frac)};
+                            wr_data <= {16'd0, q88_r};
                             put_ok;
                         end
                         C_KI: begin
                             wr_en   <= 1'b1;
                             wr_addr <= 6'h08;
-                            wr_data <= {16'd0, to_q88(v_int, v_frac)};
+                            wr_data <= {16'd0, q88_r};
                             put_ok;
                         end
                         C_RT: begin
-                            ref_q <= to_q88(v_int, v_frac);
+                            ref_q <= q88_r;
                             put_ok;
                         end
                         C_CA: begin
@@ -446,11 +476,25 @@ module cmd_proc (
                         C_CB: begin
                             wr_en   <= 1'b1;
                             wr_addr <= 6'h0D;                      // 偏置 b（Q8.8）
-                            wr_data <= {16'd0, to_q88(v_int, v_frac)};
+                            wr_data <= {16'd0, q88_r};
                             put_ok;
                         end
                         C_D: begin
                             dump_req <= 1'b1;                      // 单拍脉冲，交给 sample_fifo
+                            put_ok;
+                        end
+                        C_G: begin
+                            wr_en   <= 1'b1;
+                            wr_addr <= 6'h05;                      // GEAR_MAN(0x05)
+                            // 只有 0…4 有效，超范围按 4 处理（clk_mgr 没有第 6 档）
+                            wr_data <= {29'd0, (v_int > 16'd4) ? 3'd4 : v_int[2:0]};
+                            put_ok;
+                        end
+                        C_L: begin
+                            wr_en   <= 1'b1;
+                            wr_addr <= 6'h1F;                      // SCRATCH(0x1F)
+                            // bit4 = 覆盖拨码，bit3:0 = 级数；>15 按 15 处理
+                            wr_data <= {27'd0, 1'b1, ((v_int > 16'd15) ? 4'd15 : v_int[3:0])};
                             put_ok;
                         end
                         default: put_err;
@@ -492,7 +536,3 @@ module cmd_proc (
     end
 
 endmodule
-
-
-
-
