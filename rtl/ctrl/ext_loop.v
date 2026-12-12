@@ -83,7 +83,12 @@ module ext_loop #(
     wire [10:0] duty_pi;
     // E_ILIM = 3 K：与饱和区边界对齐。原来取 2 K 时，误差 2~3 K 的区间里
     // 积分被冻结、Kp 只能扣 32 duty，前馈偏大就卡住不动（实测卡在 42.2 ℃ / 34 %）。
-    pi_ctrl #(.INVERT_ERROR(1), .SP_RAMP(64), .E_ILIM(768)) u_pi_ext (
+    // E_ILIM 从 3 K 提到 12 K（2026-12-12）。
+    //   3 K 时：误差 3.6 K 的工况下积分被冻结，只剩 P（Kp×3.6），而 P 又把误差
+    //   压在 3 K 以上 → 积分永远进不来 → 死锁在 46.4 ℃（设定 50 ℃，ess −3.6 K）。
+    //   这颗植物满占空比 14.6 K 增益，P 项在 3 K 误差时只有 ~500 duty，
+    //   必须让积分参与才能把 ess 压到 ±1 K 内。
+    pi_ctrl #(.INVERT_ERROR(1), .SP_RAMP(64), .E_ILIM(3072)) u_pi_ext (
         .clk      (clk),
         .rst_n    (rst_n),
         .update   (update),

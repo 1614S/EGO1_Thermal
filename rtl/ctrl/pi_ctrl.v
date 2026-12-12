@@ -120,7 +120,6 @@ module pi_ctrl #(
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             i_sum <= 22'sd0;
-            i_acc <= 21'sd0;
         end else if (upd_d[1]) begin
             i_sum <= i_acc + i_r;                 // 22 bit 加法，独立一级
         end else if (upd_d[2]) begin
@@ -134,6 +133,7 @@ module pi_ctrl #(
         if (!rst_n) begin
             duty_r  <= 11'd0;
             sat_r   <= 1'b0;
+            i_acc   <= 21'sd0;      // i_acc 的唯一驱动源：复位与积分写入都在这里
         end else if (upd_d[3]) begin
             // i_c 是 Q8.8，右移 8 位得到 duty
             u_c = p_r + {{19{i_c[20]}}, i_c[20:8]} + $signed({21'd0, ff_duty});
@@ -149,26 +149,20 @@ module pi_ctrl #(
                 sat_r  <= 1'b0;
             end
 
-            // 未饱和才允许积分（抗饱和）
-            if ((u_c <= 32'sd1000) && (u_c >= 32'sd0))
+            // 未饱和、且不在 ±0.2 ℃ 死区内，才允许积分（抗饱和 + 死区保持）
+            // 2026-12-12 修：原来死区是在级4 另起一个 always 块写 `i_acc <= i_acc;`
+            //   来"保持"，导致 i_acc 有三个驱动源，综合后积分写入被自赋值盖掉，
+            //   积分器实际不工作（实测：Ki 从 0.25 调到 10，占空比纹丝不动，
+            //   50 ℃ 档稳态误差一直卡在 −2.5 K）。现在把死区并入这一个条件。
+            if ((u_c <= 32'sd1000) && (u_c >= 32'sd0) &&
+                ((e_c >= 17'sd51) || (e_c <= -17'sd51)))
                 i_acc <= i_c;
         end
     end
 
     //------------------------------------------------------------------
-    // 级4：死区 ±0.2 ℃ —— 保持输出并冻结积分
+    // 级4：死区 ±0.2 ℃ 的"冻结"已并入级3 的积分条件（见上）。
+    //   这里不再对任何寄存器做自赋值——多驱动源会让综合结果不可预期。
     //------------------------------------------------------------------
-    always @(posedge clk or negedge rst_n) begin
-        if (!rst_n) begin
-            // 本级的寄存器都在上面初始化，这里只做覆盖
-        end else if (upd_d[4]) begin
-            if ((e_c < 17'sd51) && (e_c > -17'sd51)) begin
-                duty_r <= duty_r;
-                i_acc  <= i_acc;
-                sat_r  <= 1'b0;
-            end
-        end
-    end
 
 endmodule
-

@@ -606,7 +606,15 @@ module ego1_thermal_top (
     wire        ext_bang;        // 1 = 加热环处于饱和区（输出 0/100 %）
     wire        ext_sat;
 
-    ext_loop u_ext (
+    ext_loop #(
+        // 2026-12-12：饱和区阈值从 3/4 K 放宽到 10/12 K。
+        //   原因：电阻贴芯片这颗植物满占空比才 14.6 K 增益，误差 3 K 时 PI 只给
+        //   ~50 duty（≈0.7 K），温度往下掉 → 误差涨过 4 K 又回饱和 → 形成 ~30 s
+        //   极限环（实测 duty 在 1000↔50 之间以 30 s 周期摆动，Tj 45.8↔47.4）。
+        //   放宽后 PI 有足够区间把积分积起来，bang 只在真正需要大功率逼近时用。
+        .BAND_Q88 (2560),            // 10 K：进入 PI 区
+        .HYST_Q88 (3072)             // 12 K：退回饱和区
+    ) u_ext (
         .clk      (clk_sys),
         .rst_n    (rst_sys_n),
         .update   (sample_valid),
@@ -617,8 +625,11 @@ module ego1_thermal_top (
         //   SE=40 时占空比长期停在 20 % 多、稳态掉到 36~37 ℃。
         //   改为激进 PI：Kp=16 duty/℃、Ki=2.0 duty/(℃·样本)（≈ 20 duty/s per K），
         //   配合积分分离(2 K)与 3 K 饱和区，既快又不会在饱和区积爆。
-        .kp_q8_8  (16'd4096),        // Kp = 16 duty/℃
-        .ki_q8_8  (16'd512),         // Ki = 2.0 duty/(℃·样本)
+        // 2026-12-12：芯片模式下让 KP=/KI= 命令真正生效（原来这里是写死的 4096/512，
+        //   命令只写进寄存器、喂给风扇环，加热环根本调不到，整定等于白做）。
+        //   环境模式仍用原来的 16/2.0，不动它已标定好的 7 组阶跃。
+        .kp_q8_8  (chip_heat_mode ? kp : 16'd4096),
+        .ki_q8_8  (chip_heat_mode ? ki : 16'd512),
         .heater_en(heater_en),
         .duty     (duty_ext),
         .bang     (ext_bang),
