@@ -27,7 +27,7 @@ module heat_load_gen (
     output reg  [15:0] act
 );
 
-    localparam integer NCHAIN = 64;   // 临时：f–T 测量需要更大信号，测完改回 16      // 64 条会把 WNS 压到 -0.019 ns，16 条足够且余量健康
+    localparam integer NCHAIN = 16;   // 16 条足够（f–T 改用电占空比做热源，不再靠它放热）
     reg [31:0] l [0:NCHAIN-1];
     reg [NCHAIN-1:0] par_r;
     reg [NCHAIN-1:0] par_d;

@@ -10,6 +10,8 @@
 //   G=3        直接设档位 0…4（25/50/75/100/150 MHz），用于 f–T 曲线与调频测试
 //   L=15       从软件设自热负载级数 0…15（覆盖拨码 sw[3:0]）
 //              scratch(0x1F) = {bit4=使能, bit3:0=级数}；拨码全 OFF 时也能做定量实验
+//   H=500      开环加热占空比 0…1000（接管闭环输出；H=0 关闭）
+//              用途：f–T 实验用固定占空比当已知功率热源（P = duty × V²/R）
 //   S=50.0     设目标温度（℃）
 //   KP=200     设 Kp（duty/℃，可带小数）
 //   KI=1.0     设 Ki（duty/(℃·样本)）
@@ -69,7 +71,7 @@ module cmd_proc (
     localparam [3:0] C_Q = 4'd0, C_Z = 4'd1, C_R = 4'd2, C_S = 4'd3,
                      C_KP = 4'd4, C_KI = 4'd5, C_RT = 4'd6,
                      C_CA = 4'd7, C_CB = 4'd8, C_SE = 4'd9, C_D = 4'd10,
-                     C_G = 4'd11, C_L = 4'd12,
+                     C_G = 4'd11, C_L = 4'd12, C_H = 4'd13,
                      C_BAD = 4'd15;
 
     reg [3:0]  st;
@@ -288,6 +290,8 @@ module cmd_proc (
                         code <= C_G;  nstart <= 5'd2; st <= S_NUM;   // G=n：直接设档位
                     end else if (lbuf[0] == 8'h4C && lbuf[1] == 8'h3D) begin
                         code <= C_L;  nstart <= 5'd2; st <= S_NUM;   // L=n：软件设负载级数
+                    end else if (lbuf[0] == 8'h48 && lbuf[1] == 8'h3D) begin
+                        code <= C_H;  nstart <= 5'd2; st <= S_NUM;   // H=n：开环加热占空比
                     end else begin
                         code <= C_BAD; st <= S_ACT;
                     end
@@ -495,6 +499,15 @@ module cmd_proc (
                             wr_addr <= 6'h1F;                      // SCRATCH(0x1F)
                             // bit4 = 覆盖拨码，bit3:0 = 级数；>15 按 15 处理
                             wr_data <= {27'd0, 1'b1, ((v_int > 16'd15) ? 4'd15 : v_int[3:0])};
+                            put_ok;
+                        end
+                        C_H: begin
+                            wr_en   <= 1'b1;
+                            wr_addr <= 6'h0F;                      // HEAT_MAN(0x0F)
+                            // bit11 = 使能；duty>1000 按 1000 处理；H=0 → 关闭开环
+                            wr_data <= ((v_int == 16'd0) || (v_int > 16'd1000))
+                                       ? 32'd0
+                                       : {20'd0, 1'b1, v_int[10:0]};
                             put_ok;
                         end
                         default: put_err;

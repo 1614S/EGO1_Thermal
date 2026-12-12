@@ -27,6 +27,7 @@ module reg_file (
     output wire        [2:0]  gear_man,
     output wire        [10:0] duty_man,
     output wire        [3:0]  control,       // {load_en, fan_man, auto_gear, log_en}
+    output wire        [11:0] heat_man,      // {en, duty[10:0]}：加热开环占空比（H= 命令）
     output wire        [31:0] scratch,
     // RO 输入
     input  wire signed [15:0] tj_f,
@@ -57,6 +58,7 @@ module reg_file (
     reg [15:0] r_gear;
     reg [15:0] r_duty_man;
     reg [3:0]  r_ctrl;
+    reg [11:0] r_heat_man;
     reg [31:0] r_scratch;
 
     assign setpoint = r_setpoint;
@@ -70,6 +72,7 @@ module reg_file (
     assign gear_man = r_gear[2:0];
     assign duty_man = r_duty_man[10:0];
     assign control  = r_ctrl;
+    assign heat_man = r_heat_man;
     assign scratch  = r_scratch;
 
     initial begin
@@ -84,6 +87,7 @@ module reg_file (
         r_gear     = 16'd3;              // 100 MHz
         r_duty_man = 16'd0;
         r_ctrl     = 4'b1000;            // load_en=1, fan_man=0, auto_gear=0(手动档，sw5 开自动), log_en=0
+        r_heat_man = 12'd0;              // H= 默认不启用（闭环仍由 ext_loop 驱动）
         r_scratch  = 32'h0;
     end
 
@@ -103,6 +107,7 @@ module reg_file (
             r_gear     <= 16'd3;
             r_duty_man <= 16'd0;
             r_ctrl     <= 4'b1000;
+            r_heat_man <= 12'd0;
             r_scratch  <= 32'h0;
         end else if (wr_en) begin
             case (wr_addr)
@@ -117,6 +122,7 @@ module reg_file (
                 6'h0B: r_crit     <= wr_data[15:0];
                 6'h0C: r_cal_a    <= wr_data[15:0];
                 6'h0D: r_cal_b    <= wr_data[15:0];
+                6'h0F: r_heat_man <= wr_data[11:0];   // H= 命令：{en, duty[10:0]}
                 6'h1F: r_scratch  <= wr_data;
                 default: ;
             endcase
@@ -162,6 +168,4 @@ module reg_file (
     end
 
 endmodule
-
-
 

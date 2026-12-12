@@ -225,7 +225,8 @@ module ego1_thermal_top (
     wire [2:0]  gear_man;
     wire [10:0] duty_man;
     wire [3:0]  control;
-    wire [31:0] scratch;
+wire [31:0] scratch;
+wire [11:0] heat_man;          // H= 命令：{en, duty[10:0]}，开环加热占空比
     wire [10:0] duty;
 
     reg         rf_we;
@@ -343,6 +344,7 @@ module ego1_thermal_top (
         .gear_man   (gear_man),
         .duty_man   (duty_man),
         .control    (control),
+        .heat_man   (heat_man),
         .scratch    (scratch),
         .tj_f       (tj_filt),
         .tj_raw     (tj_s),
@@ -636,10 +638,22 @@ module ego1_thermal_top (
         .saturated(ext_sat)
     );
 
+    //------------------------------------------------------------------
+    // 加热开环占空比（H= 命令，2026-12-12）
+    //   用途：f–T 实验要"固定占空比"当已知功率热源（P = duty × V²/R），
+    //   而闭环通道只会追温度、给不出恒定占空比。heat_man[11]=1 时直接接管。
+    //   安全：仍受 heater_en 约束（未锁定/超温/传感器失效时强制 0）。
+    //------------------------------------------------------------------
+    wire        heat_man_en = heat_man[11];
+    wire [10:0] heat_man_duty = heat_man[10:0];
+    wire [10:0] duty_heat_final = heat_man_en
+                                  ? (heater_en ? heat_man_duty : 11'd0)
+                                  : duty_ext;
+
     pwm_gen u_pwm_heat (
         .clk   (clk_sys),
         .rst_n (rst_sys_n),
-        .duty  (duty_ext),
+        .duty  (duty_heat_final),
         .pwm   (heat_pwm)
     );
 
@@ -863,7 +877,7 @@ module ego1_thermal_top (
         .setpoint (setpoint),
         .tset_ext (setpoint_ext),
         .duty     (duty),
-        .duty_heat(duty_ext),
+        .duty_heat(duty_heat_final),
         .gear     (gear),
         .state    (state),
         .tj_raw   (tj_s),
@@ -902,7 +916,7 @@ module ego1_thermal_top (
         .tset_in  (setpoint),
         .tset_ext_in (setpoint_ext),            // 环境温度设定值（byte28-29）
         .duty_in  (duty),
-        .duty_heat_in(duty_ext),                // 加热占空比（byte20/21 高位）
+        .duty_heat_in(duty_heat_final),         // 加热占空比（byte20/21 高位）
         .gear_in  (dump_active ? d_gear : gear),
         .state_in (state),
         .f_in     (f_meas),
@@ -1016,7 +1030,7 @@ module ego1_thermal_top (
     assign dig_r = sw[4] ? 16'h4321 :
                    (disp_page == 2'd0) ? to_tdisp(text_cal)    :
                    (disp_page == 2'd1) ? to_tdisp(setpoint_ext):
-                                         to_ddisp(duty_ext);
+    to_ddisp(duty_heat_final);
     assign dp_l  = sw[4] ? 4'b0001 : ((disp_page == 2'd2) ? 4'b0000 : 4'b0100);
     assign dp_r  = sw[4] ? 4'b0001 : ((disp_page == 2'd2) ? 4'b0000 : 4'b0100);
 
