@@ -219,7 +219,7 @@ li { margin: 2pt 0; }
 </tr>
 </tbody>
 </table>
-<p><strong>资源与时序</strong>（<code>results/util.rpt</code>、<code>results/timing.rpt</code>，Vivado 2026.1 实现后报告）：</p>
+<p><strong>资源与时序</strong>（<code>docs/reports/util.rpt</code>、<code>docs/reports/timing.rpt</code>，Vivado 2025.2 实现后报告，2026-12-13 构建）：</p>
 <table>
 <thead>
 <tr>
@@ -231,28 +231,23 @@ li { margin: 2pt 0; }
 <tbody>
 <tr>
 <td>Slice LUT</td>
-<td>4727</td>
-<td>22.73 %</td>
+<td>5395</td>
+<td><strong>25.94 %</strong></td>
 </tr>
 <tr>
 <td>Slice Register</td>
-<td>3029</td>
-<td>7.28 %</td>
-</tr>
-<tr>
-<td>DSP48E1</td>
-<td>49</td>
-<td>54.44 %</td>
-</tr>
-<tr>
-<td>MMCME2_ADV</td>
-<td>1</td>
-<td>20 %</td>
+<td>4022</td>
+<td>9.67 %</td>
 </tr>
 <tr>
 <td>WNS</td>
-<td><strong>+0.178 ns</strong></td>
+<td><strong>+0.093 ns</strong>（TNS 0.000，0 / 10912 失败端点）</td>
 <td>全部约束满足</td>
+</tr>
+<tr>
+<td>WHS</td>
+<td><strong>+0.062 ns</strong></td>
+<td>无保持违例</td>
 </tr>
 </tbody>
 </table>
@@ -905,6 +900,14 @@ PI 只修残差（<code>KP = 12</code>、<code>KI = 0.10</code>）。前馈让�
 <p>设计阶段的仿真值（超调 2.2 / 3.2 / 9.3 %、调节 21.3 / 15.8 / 23.9 s）仅作对照：<br />
 仿真用 2R2C 虚拟热台，未包含电阻块热容、风扇投切与安装接触热阻，与实测不可比。</p>
 </blockquote>
+<p><strong>附带得到的热阻交叉验证（赛题三-分析要求）</strong>：这三条保温数据同时给出了同一套加热装置的<br />
+独立 θ 估计 —— 相邻两档的稳态占空比之差除以满量程功率，再对温升求比值：</p>
+<pre><code>θ_eff = ΔT / ΔP = 10 K / [(334 − 230)/1000 × 20 W] = 10 / 2.08 = 4.8 ℃/W
+</code></pre>
+<p>与 12-12 用阶跃响应拟合法测得的 <strong>5.86 ℃/W</strong> 相差 −18 %（同一量级）。<br />
+差异来源：12-12 用 1 颗电阻、5 V，本次用 2 颗并联、10 V，电阻块与封装的实际接触面积/压力不同；<br />
+另外本式的 ΔT 取设定值之差，未扣除自热偏移。<strong>两种独立方法给出同一量级（5–6 ℃/W），<br />
+说明热阻测量本身是自洽的</strong>；细节与不确定度见 <code>docs/14</code> §5。</p>
 <h3 id="62-7">6.2 加热环阶跃（实测 7 组）</h3>
 <p><img alt="加热环阶跃" src="fig/step_heat.png" /></p>
 <p><strong>图 4　加热环 60 → 50 ℃ 实测曲线</strong>（蓝线为传感器温度，红线为设定值）<br />
@@ -1313,17 +1316,17 @@ u(θ)/θ = sqrt[ (u_P/P)² + (u_T0² + u_Tamb²) / (T0 − T_amb)² ]
 <td>15</td>
 <td>时序收敛</td>
 <td>WNS ≥ 0</td>
-<td><strong>+0.178 ns</strong>，0 失败端点</td>
+<td><strong>+0.093 ns</strong>，0 / 10912 失败端点（2026-12-13 构建）</td>
 <td>✅</td>
-<td>实测（真 35T）</td>
+<td>实测（真 35T，<code>docs/reports/timing.rpt</code>）</td>
 </tr>
 <tr>
 <td>16</td>
 <td>资源占用</td>
 <td>LUT ≤ 60 %</td>
-<td><strong>22.7 %</strong></td>
+<td><strong>25.94 %</strong>（5395 / 20800）</td>
 <td>✅</td>
-<td>实测（真 35T）</td>
+<td>实测（真 35T，<code>docs/reports/util.rpt</code>）</td>
 </tr>
 <tr>
 <td>17</td>
