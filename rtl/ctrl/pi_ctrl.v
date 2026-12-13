@@ -115,7 +115,13 @@ module pi_ctrl #(
     //------------------------------------------------------------------
     reg signed [21:0] i_sum;        // 级3：积分累加（只做加法）
     reg signed [20:0] i_c;          // 级4：限幅后的积分值
-    reg signed [31:0] u_c;
+
+    // 2026-12-13：u_c 原来是"在时序块里用阻塞赋值写的 reg"，综合会把它推断成
+    //   一个没有复位的寄存器，比较用的是上一拍的值 —— 行为与仿真不一致。
+    //   板上实测：开环 H= 正常、bang 区(1000)正常，但 PI 区输出恒为 0，
+    //   单模块仿真却完全正常。改成纯组合 wire，消除这个推断歧义。
+    wire signed [31:0] u_c;
+    assign u_c = p_r + {{19{i_c[20]}}, i_c[20:8]} + $signed({21'd0, ff_duty});
 
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
@@ -135,9 +141,6 @@ module pi_ctrl #(
             sat_r   <= 1'b0;
             i_acc   <= 21'sd0;      // i_acc 的唯一驱动源：复位与积分写入都在这里
         end else if (upd_d[3]) begin
-            // i_c 是 Q8.8，右移 8 位得到 duty
-            u_c = p_r + {{19{i_c[20]}}, i_c[20:8]} + $signed({21'd0, ff_duty});
-
             if (u_c > 32'sd1000) begin
                 duty_r <= 11'd1000;
                 sat_r  <= 1'b1;
