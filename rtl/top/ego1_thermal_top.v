@@ -388,7 +388,15 @@ wire [11:0] heat_man;          // H= 命令：{en, duty[10:0]}，开环加热占
     reg         [10:0] ff_duty_r;
     wire signed [16:0] ff_dt   = $signed({1'b0, setpoint}) - $signed({1'b0, ta_est});
     wire signed [24:0] ff_mul  = $signed(ff_dt_r) * 8'sd40;    // 17×8，1 个 DSP
-    wire signed [31:0] ff_calc = `VP_FF_A - {{7{ff_mul[24]}}, ff_mul[24:8]};
+    // 2026-12-13：乘法结果再打一拍。原来 "DSP → 减法 → 5 级 CARRY4 → ff_calc_r"
+    //   是一条 10.01 ns 的链（WNS −0.111 ns，2 个端点失败）。前馈本来就慢，
+    //   多一拍（10 ns）没有影响。
+    reg  signed [24:0] ff_mul_r;
+    always @(posedge clk_sys or negedge rst_sys_n) begin
+        if (!rst_sys_n) ff_mul_r <= 25'sd0;
+        else            ff_mul_r <= ff_mul;
+    end
+    wire signed [31:0] ff_calc = `VP_FF_A - {{7{ff_mul_r[24]}}, ff_mul_r[24:8]};
     //------------------------------------------------------------------
     // 前馈要跟着实际功耗走。
     // 原来的 u_ff = 1528 − 40·(sp − Ta) 是按 level15/150MHz（≈1.35 W）标定的；
@@ -549,10 +557,24 @@ wire [11:0] heat_man;          // H= 命令：{en, duty[10:0]}，开环加热占
     localparam signed [15:0] T_SELF_CHIP = 16'sd4096;   // 16.0 ℃（Q8.8）
     localparam [10:0] FAN_BASE_DUTY = 11'd500;   // 芯片模式下风扇固定 50 %，提供基础散热
 
-    // 芯片加热模式：默认固定基础转速；一旦发过 F=n（FAN_MAN 使能），就按 F 值走，
-    //   这样实验时可以在"升温关风 / 降温全风"之间投切，而不用手动拔 12 V。
-    // 环境模式仍走原来的"告警强制 100 % / 手动 / PI"三级选择。
-    assign duty = chip_heat_mode ? (duty_man[11] ? duty_man[10:0] : FAN_BASE_DUTY) :
+    // 芯片加热模式：2026-12-13 起改成**自动调度**——外界只给目标温度 `S=`，
+    //   欠温时加热、过温时吹风，两者互斥（见 `rtl/ctrl/mode_sched.v`），
+    //   不会再出现"电阻通着大功率、风扇同时全速吹"。
+    //   发过 `F=n`（FAN_MAN 使能）时仍以手动值为准，留给实验/调试。
+    //   环境模式仍走原来的"告警强制 100 % / 手动 / PI"三级选择。
+    wire        auto_cooling;
+    wire [10:0] fan_auto;
+    mode_sched u_sched (
+        .clk    (clk_sys),
+        .rst_n  (rst_sys_n),
+        .update (sample_valid),
+        .sp     (setpoint),
+        .tj     (tj_filt),
+        .cooling(auto_cooling),
+        .fan_cmd(fan_auto)
+    );
+
+    assign duty = chip_heat_mode ? (duty_man[11] ? duty_man[10:0] : fan_auto) :
                   fan_max ? 11'd1000 :
                   (control[1] ? duty_man[10:0] : fan_duty_hy);
 
@@ -616,6 +638,13 @@ wire [11:0] heat_man;          // H= 命令：{en, duty[10:0]}，开环加热占
 
     wire        heater_en = locked && (state != 2'd3) && (ext_age < 16'd100)
                             && (text_filt < 16'sd19200);       // < 75 ℃ 才允许加热
+    // 制冷模式下把加热**输出**压到 0（电阻与风扇不同时出力），
+    //   但**不关 PI 的使能** —— 让积分在制冷段按负误差照常退饱和
+    //   （50→40 ℃ 时误差 −10 K，24 s 就能把 244 duty 退到 0）。
+    //   12-13 试过"制冷时禁用 PI + 另加清积分信号"，结果积分冻结在旧工况的
+    //   244 duty，到 40 ℃ 后还在加热、和风扇来回切，调节时间拖到 96 s；
+    //   而且那条新增的清零通路把 WNS 拉到 −0.175 ns。改成只压输出最简单。
+    wire        heat_ok = heater_en;
     wire [10:0] duty_ext;
     wire        ext_bang;        // 1 = 加热环处于饱和区（输出 0/100 %）
     wire        ext_sat;
@@ -647,7 +676,7 @@ wire [11:0] heat_man;          // H= 命令：{en, duty[10:0]}，开环加热占
         .kff_sel  (chip_heat_mode ? KFF_CHIP : KFF_ENV),
         .t_self   (chip_heat_mode ? T_SELF_CHIP : 16'sd0),
         .fan_duty (chip_heat_mode ? duty : 11'd0),   // 环境模式不做风扇补偿
-        .heater_en(heater_en),
+        .heater_en(heat_ok),
         .duty     (duty_ext),
         .bang     (ext_bang),
         .saturated(ext_sat)
@@ -663,7 +692,7 @@ wire [11:0] heat_man;          // H= 命令：{en, duty[10:0]}，开环加热占
     wire [10:0] heat_man_duty = heat_man[10:0];
     wire [10:0] duty_heat_final = heat_man_en
                                   ? (heater_en ? heat_man_duty : 11'd0)
-                                  : duty_ext;
+                                  : (auto_cooling ? 11'd0 : duty_ext);
 
     pwm_gen u_pwm_heat (
         .clk   (clk_sys),
