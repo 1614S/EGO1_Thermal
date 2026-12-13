@@ -542,9 +542,11 @@ wire [11:0] heat_man;          // H= 命令：{en, duty[10:0]}，开环加热占
     //   原来是 chip_heat_mode ? setpoint : text_filt —— 芯片环完全没有前馈，
     //   实测 50/60 ℃ 阶跃超调 +10.8 %/+12.6 %、调节 75/107 s，全是积分攒出来的。
     wire signed [15:0] hl_troom = text_filt;
-    // 芯片环的前馈增益：20 W 档、风扇 50 % 常开、60 ℃ 稳态约 300~450 duty / 36 K
-    localparam [7:0] KFF_CHIP = 8'd10;
+    // 芯片环的前馈增益：由实测稳态反推 —— 50 ℃≈167 duty、60 ℃≈263 duty，
+    //   线性化后约 13 duty/K；自热等效环境 ≈ 室温 + 16 K（空转平衡 40 ℃）。
+    localparam [7:0]  KFF_CHIP = 8'd13;
     localparam [7:0] KFF_ENV  = 8'd22;
+    localparam signed [15:0] T_SELF_CHIP = 16'sd4096;   // 16.0 ℃（Q8.8）
     localparam [10:0] FAN_BASE_DUTY = 11'd500;   // 芯片模式下风扇固定 50 %，提供基础散热
 
     // 芯片加热模式：默认固定基础转速；一旦发过 F=n（FAN_MAN 使能），就按 F 值走，
@@ -643,6 +645,8 @@ wire [11:0] heat_man;          // H= 命令：{en, duty[10:0]}，开环加热占
         .kp_q8_8  (chip_heat_mode ? kp : 16'd4096),
         .ki_q8_8  (chip_heat_mode ? ki : 16'd512),
         .kff_sel  (chip_heat_mode ? KFF_CHIP : KFF_ENV),
+        .t_self   (chip_heat_mode ? T_SELF_CHIP : 16'sd0),
+        .fan_duty (chip_heat_mode ? duty : 11'd0),   // 环境模式不做风扇补偿
         .heater_en(heater_en),
         .duty     (duty_ext),
         .bang     (ext_bang),

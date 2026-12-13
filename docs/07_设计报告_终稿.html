@@ -1,0 +1,1634 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<title>07_设计报告_终稿</title><style>
+@page {
+    size: A4;
+    margin: 18mm 16mm 18mm 16mm;
+}
+body {
+    font-family: "Microsoft YaHei", "PingFang SC", "Source Han Sans SC", sans-serif;
+    font-size: 10.5pt;
+    line-height: 1.65;
+    color: #1a1a1a;
+    margin: 0;
+}
+h1 { font-size: 20pt; margin: 0 0 8pt 0; padding-bottom: 6pt; border-bottom: 2px solid #333; }
+h2 { font-size: 14pt; margin: 18pt 0 8pt 0; padding-left: 6pt; border-left: 4px solid #2c6cb0; }
+h3 { font-size: 12pt; margin: 12pt 0 6pt 0; color: #24486e; }
+h4 { font-size: 11pt; margin: 10pt 0 4pt 0; }
+p  { margin: 5pt 0; text-align: justify; }
+table {
+    border-collapse: collapse;
+    width: 100%;
+    margin: 8pt 0;
+    font-size: 9.5pt;
+    page-break-inside: avoid;
+}
+th, td { border: 1px solid #bbb; padding: 3pt 5pt; vertical-align: top; }
+th { background: #eef3f8; font-weight: 600; }
+tr:nth-child(even) td { background: #fafbfc; }
+code {
+    font-family: Consolas, "Courier New", monospace;
+    font-size: 9pt;
+    background: #f4f4f4;
+    padding: 0 2pt;
+    border-radius: 2pt;
+}
+pre {
+    background: #f7f7f7;
+    border: 1px solid #e0e0e0;
+    border-left: 3px solid #2c6cb0;
+    padding: 6pt 8pt;
+    overflow-x: auto;
+    page-break-inside: avoid;
+}
+pre code { background: none; font-size: 8.5pt; }
+blockquote {
+    margin: 8pt 0;
+    padding: 4pt 10pt;
+    border-left: 3px solid #f0a020;
+    background: #fffaf0;
+    color: #444;
+}
+img { max-width: 100%; page-break-inside: avoid; }
+hr { border: none; border-top: 1px solid #ddd; margin: 14pt 0; }
+ul, ol { margin: 5pt 0 5pt 18pt; padding: 0; }
+li { margin: 2pt 0; }
+</style></head><body><h1 id="fpga">基于 FPGA 的芯片结温感知与动态热管理演示系统</h1>
+<h2 id="_1">设计报告（终稿）</h2>
+<blockquote>
+<p>平台：EGO1（Xilinx Artix-7 XC7A35T-1CSG324I）<br />
+工具链：Vivado 2026.1 + Icarus Verilog 14（回归）<br />
+代码版本：<code>feat/vplant</code> 分支<br />
+文档版本：2026-11-22</p>
+</blockquote>
+<hr />
+<h2 id="_2">摘要</h2>
+<p>本设计在 EGO1 开发板上实现了一套"温度感知—闭环控温—动态调频"的完整热管理演示系统。<br />
+系统以片内 XADC 采集芯片结温、以外接 AM2302 采集环境温度，两路温度经两点标定与数字滤波后，<br />
+分别驱动两条独立的闭环：<strong>结温环</strong>通过 4 线风扇 PWM 制冷，<strong>环境环</strong>通过加热电阻 PWM 升温，<br />
+两条环路均采用"饱和带 + 前馈 + PI"的混合控制结构，可按 40 / 50 / 60 ℃ 三档设定值工作。<br />
+系统同时具备四级告警状态机、MMCM+DRP 五档动态调频（25/50/75/100/150 MHz）、<br />
+32 字节二进制遥测（10 帧/s）、ASCII 命令通道与 8 位数码管三页显示。</p>
+<p>主要实测结果：</p>
+<table>
+<thead>
+<tr>
+<th>指标</th>
+<th>结果</th>
+<th>性质</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>端到端延迟（采样→输出）</td>
+<td><strong>0.087 ms</strong>（逻辑分析仪打点，50 次 86–87 µs）</td>
+<td>【实测】</td>
+</tr>
+<tr>
+<td>结温环三档稳态误差（40/50/60 ℃）</td>
+<td><strong>+0.05 / +0.10 / +0.06 ℃</strong></td>
+<td>【实测】</td>
+</tr>
+<tr>
+<td>结温环三档超调（40→50 / 50→60）</td>
+<td><strong>+6.8 % / +5.9 %</strong>（降温段下冲 8.1 % / 2.0 %）</td>
+<td>【实测】</td>
+</tr>
+<tr>
+<td>结温环三档调节时间（±0.5 ℃ 带）</td>
+<td><strong>36.6 / 33.0 / 29.8 s</strong>（另 60→50 为 26.1 s）</td>
+<td>【实测】</td>
+</tr>
+<tr>
+<td>热时间常数 τ</td>
+<td><strong>21.91 s</strong>（R² = 0.9936，95 % CI [21.58, 22.33]）</td>
+<td>【实测】</td>
+</tr>
+<tr>
+<td>热阻 θ</td>
+<td><strong>20.01 ± 10.18 ℃/W</strong>（k = 2）</td>
+<td>【实测】</td>
+</tr>
+<tr>
+<td>DVFS 五档实测频率</td>
+<td>24.9 / 50.0 / 74.9 / 99.9 / 149.9 MHz</td>
+<td>【实测】</td>
+</tr>
+<tr>
+<td>告警阈值实测</td>
+<td>WARN 63.2 ℃、HOT 69.1 ℃</td>
+<td>【实测】</td>
+</tr>
+<tr>
+<td>时序收敛</td>
+<td>WNS <strong>+0.093 ns</strong>，全部约束满足（0 / 10912 失败端点）</td>
+<td>【实现报告】</td>
+</tr>
+<tr>
+<td>资源占用</td>
+<td>LUT 5395（25.94 %）、FF 4022（9.67 %）</td>
+<td>【实现报告】</td>
+</tr>
+<tr>
+<td>回归测试</td>
+<td><strong>19 / 19 通过</strong></td>
+<td>【仿真】</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2 id="1">1. 赛题要求与设计响应</h2>
+<table>
+<thead>
+<tr>
+<th>赛题要求</th>
+<th>本设计响应</th>
+<th>证据位置</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>芯片结温感知</td>
+<td>片内 XADC（10 ms 采样、8 点滑动平均、两点标定）</td>
+<td>§3.1、§3.3</td>
+</tr>
+<tr>
+<td>环境温度感知</td>
+<td>外接 AM2302（1-wire、3 s 轮询、CRC 校验、错误计数）</td>
+<td>§3.2</td>
+</tr>
+<tr>
+<td>温度信号处理</td>
+<td>两点标定 + MA8 + IIR，采样→输出延迟实测 <strong>87 µs</strong></td>
+<td>§3.3、§3.4</td>
+</tr>
+<tr>
+<td>闭环控温（三档 40/50/60 ℃）</td>
+<td>结温环（风扇）+ 环境环（加热电阻），均为"饱和带 + 前馈 + PI"</td>
+<td>§5.1、§5.2</td>
+</tr>
+<tr>
+<td>热学模型与热阻计算</td>
+<td>一阶集总模型 + 外部扰动辨识法，给出 τ/θ 与不确定度</td>
+<td>§4</td>
+</tr>
+<tr>
+<td>动态热管理</td>
+<td>MMCM+DRP 五档调频、自动档位仲裁、四级告警</td>
+<td>§5.4、§5.5</td>
+</tr>
+<tr>
+<td>数据可视化</td>
+<td>8 位数码管三页显示 + 32 B 遥测帧（10 fps）</td>
+<td>§6、附录 A</td>
+</tr>
+<tr>
+<td>可验证性</td>
+<td>19 项自动回归 + 板上自检图案 + 命令通道</td>
+<td>§6、附录 B</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2 id="2">2. 系统总体设计</h2>
+<h3 id="21">2.1 硬件平台</h3>
+<table>
+<thead>
+<tr>
+<th>项</th>
+<th>规格</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>FPGA</td>
+<td>XC7A35T-1CSG324I（-1L 低功耗等级，20800 LUT / 41600 FF / 90 DSP）</td>
+</tr>
+<tr>
+<td>系统时钟</td>
+<td>100 MHz（P17），全部同步逻辑工作在单一时钟域</td>
+</tr>
+<tr>
+<td>存储</td>
+<td>无外部存储，全部片上</td>
+</tr>
+<tr>
+<td>外设</td>
+<td>4 线风扇（PWM B16）、加热电阻 + N-MOS（PWM B18）、AM2302（A13）、USB-UART（N5/T4）、8 位数码管、16 个 LED、5 个按键、8 个拨码</td>
+</tr>
+</tbody>
+</table>
+<p><strong>资源与时序</strong>（<code>results/util.rpt</code>、<code>results/timing.rpt</code>，Vivado 2026.1 实现后报告）：</p>
+<table>
+<thead>
+<tr>
+<th>资源</th>
+<th>用量</th>
+<th>占比</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Slice LUT</td>
+<td>4727</td>
+<td>22.73 %</td>
+</tr>
+<tr>
+<td>Slice Register</td>
+<td>3029</td>
+<td>7.28 %</td>
+</tr>
+<tr>
+<td>DSP48E1</td>
+<td>49</td>
+<td>54.44 %</td>
+</tr>
+<tr>
+<td>MMCME2_ADV</td>
+<td>1</td>
+<td>20 %</td>
+</tr>
+<tr>
+<td>WNS</td>
+<td><strong>+0.178 ns</strong></td>
+<td>全部约束满足</td>
+</tr>
+</tbody>
+</table>
+<h3 id="22">2.2 系统框图</h3>
+<p><img alt="系统框图" src="fig/system_block.png" /></p>
+<p><strong>图 1　系统总体框图</strong>（实线为信号通路，虚线为辅助/反馈通路）</p>
+<p>数据流：两路温度 → 100 ms 采样帧 → 两点标定与滤波 → 两条闭环 → 两路 PWM → 执行器；<br />
+同时 100 ms 采样帧驱动遥测、显示与档位仲裁。</p>
+<h3 id="23">2.3 模块划分</h3>
+<table>
+<thead>
+<tr>
+<th>层次</th>
+<th>模块</th>
+<th>职责</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>采集</td>
+<td><code>xadc_frontend</code>、<code>am2301_ctrl</code>、<code>acq_fsm</code></td>
+<td>采样、1-wire 时序、帧同步与数据龄期</td>
+</tr>
+<tr>
+<td>处理</td>
+<td><code>calib</code>、<code>moving_avg</code>、<code>iir1</code></td>
+<td>两点标定、8 点滑动平均、一阶低通</td>
+</tr>
+<tr>
+<td>控制</td>
+<td><code>pi_ctrl</code>、<code>ext_loop</code>、<code>supervisor</code>、<code>gear_ctrl</code></td>
+<td>PI 内核、加热环混合控制、告警状态机、档位仲裁</td>
+</tr>
+<tr>
+<td>执行</td>
+<td><code>pwm_gen</code>、<code>heat_load_gen</code>、<code>clk_mgr</code></td>
+<td>24.4 kHz PWM、自热负载、MMCM+DRP</td>
+</tr>
+<tr>
+<td>通信</td>
+<td><code>frame_pack</code>、<code>uart_tx</code>、<code>uart_rx</code>、<code>cmd_proc</code></td>
+<td>遥测打包、串口收发、命令解析</td>
+</tr>
+<tr>
+<td>人机</td>
+<td><code>seg7_scan</code>、<code>debounce</code></td>
+<td>数码管扫描、按键消抖</td>
+</tr>
+<tr>
+<td>验证</td>
+<td><code>vplant/*</code>（8 个模型）</td>
+<td>虚拟热台、虚拟风扇、带内噪声与故障注入</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2 id="3">3. 温度采集子系统</h2>
+<h3 id="31-xadc">3.1 XADC 片内结温通道</h3>
+<ul>
+<li>XADC 工作在独立模式，温度通道自动转换，DRP 读取 <code>DO[15:4]</code>（12 位码）；</li>
+<li>采样率 10 ms/点，随后做 <strong>8 点滑动平均</strong>（80 ms 窗口），把末位抖动从 ±0.5 ℃ 压到 ±0.1 ℃；</li>
+<li>码值经两点标定转成 ℃（Q8.8 定点，分辨率 1/256 ℃）。</li>
+</ul>
+<p><strong>标定公式</strong>：</p>
+<pre><code>T[Q8.8] = a × code + b        a 默认 0.0769 (≈ 100/1300)，b 默认 -273.15 偏置
+</code></pre>
+<p><code>a</code>、<code>b</code> 可在线上位机用 <code>CA=</code>、<code>CB=</code> 命令直接写，或用 <code>RT=</code> 做单点修正。</p>
+<h3 id="32-am2302">3.2 AM2302 外部温度通道</h3>
+<table>
+<thead>
+<tr>
+<th>项</th>
+<th>参数</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>总线</td>
+<td>单总线，A13，内部上拉使能</td>
+<td>模块自带 4.7 kΩ 上拉</td>
+</tr>
+<tr>
+<td>供电</td>
+<td>3.7 V（可调电源）</td>
+<td>数据线高电平 3.53 V，低于 3.6 V 绝对最大值</td>
+</tr>
+<tr>
+<td>轮询周期</td>
+<td><strong>3 s</strong></td>
+<td>器件要求 ≥ 2 s，留 50 % 余量</td>
+</tr>
+<tr>
+<td>启动脉冲</td>
+<td><strong>5 ms 低电平</strong></td>
+<td>器件允许 1–20 ms</td>
+</tr>
+<tr>
+<td>响应超时</td>
+<td><strong>1 ms</strong></td>
+<td>3.7 V 供电下响应偏慢，300 µs 会误判</td>
+</tr>
+<tr>
+<td>校验</td>
+<td>8 位累加和</td>
+<td>失败计入 <code>crc_err_cnt</code></td>
+</tr>
+<tr>
+<td>诊断</td>
+<td><code>Z</code> 命令回 <code>E=</code>(总错误) / <code>C=</code>(校验错)</td>
+<td>区分"无应答"与"位解码错"</td>
+</tr>
+</tbody>
+</table>
+<blockquote>
+<p><strong>实测教训</strong>（详见 <code>docs/08</code> §5c.4）：早期用 2.0 s 周期 + 1.2 ms 启动 + 300 µs 超时，<br />
+表现为"上电读到一次后不再刷新"，且重载比特流后必须给传感器断电重启。<br />
+用 <code>Z</code> 命令看到 <code>E</code> 每周期 +1 而 <code>C</code> 恒 0（完全无应答），最终定位为<strong>时序余量不足</strong>，<br />
+放宽到 5 ms / 1 ms / 3 s 后问题消失。</p>
+</blockquote>
+<h3 id="33">3.3 两点标定</h3>
+<p>两路温度各自维护一对标定系数 <code>(a, b)</code>，寄存器可读写：</p>
+<pre><code>T = a × raw + b
+</code></pre>
+<p>标定流程：把器件置于已知温度环境 → 读原始码 <code>raw</code> → 用 <code>RT=&lt;真实温度&gt;</code> 命令记录参考点 →<br />
+系统按两点法解出 <code>a, b</code> 并写回。未标定时使用出厂默认系数，误差在 ±1 ℃ 量级。</p>
+<h3 id="34">3.4 数字滤波与数据龄期</h3>
+<table>
+<thead>
+<tr>
+<th>通道</th>
+<th>滤波链</th>
+<th>延迟</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>结温</td>
+<td>XADC 8 点平均（80 ms）→ MA8（800 ms）→ IIR(1/8)</td>
+<td>显示用标定值（≤100 ms），控制用滤波值</td>
+</tr>
+<tr>
+<td>环境</td>
+<td>AM2302（3 s 更新）→ MA8 → IIR(1/8)</td>
+<td>数据龄期随帧上传，单位 100 ms</td>
+</tr>
+</tbody>
+</table>
+<p><strong>设计要点</strong>：显示通路刻意使用<strong>标定后的原始值</strong>而不是重滤波值，保证"采样→输出"延迟远低于<br />
+200 ms（逻辑分析仪打点实测 <strong>87 µs</strong>）；控制通路使用滤波值以抑制噪声。</p>
+<hr />
+<h2 id="4">4. 热学模型与热阻计算过程</h2>
+<h3 id="41">4.1 一阶集总热模型</h3>
+<p>把"芯片 + 封装 + 散热器"视为一个集总热容节点：</p>
+<pre><code>C · dT/dt = P − (T − T_amb) / θ
+</code></pre>
+<p>稳态时 <code>P = (T − T_amb)/θ</code>，即 <strong>θ = ΔT / P</strong>；一阶系统的时间常数 <code>τ = θ · C</code>。<br />
+阶跃功耗下解为：</p>
+<pre><code>T(t) = T_amb + P·θ·(1 − e^(−t/τ))
+</code></pre>
+<h3 id="42">4.2 τ 与 θ 的辨识方法（外部扰动法）</h3>
+<p><strong>问题</strong>：板上无法直接施加已知的电功率阶跃（自热负载功率随档位变化，且难以精确标定）。</p>
+<p><strong>方法</strong>：采用"外部热扰动 + 自由冷却"：</p>
+<ol>
+<li>系统在真实 XADC 模式、固定档位（gear 2，P = 750 mW）下运行到稳态；</li>
+<li>用外部热源（贴近笔记本散热口）加热约 50 s，然后移开；</li>
+<li>采集 120 s 遥测，取<strong>峰后自由冷却段</strong>拟合</li>
+</ol>
+<pre><code>y(t) = A + B · e^(−t/τ)
+</code></pre>
+<p>给定 τ 时 (A, B) 是线性的，用最小二乘求解；对 τ 先做对数等距粗网格、再局部细化。<br />
+起点稳态 <code>T0</code> 取扰动前 10 s 的中位数，环境温度 <code>T_amb</code> 取 AM2302 的初值。</p>
+<p><strong>为什么只拟合峰后段</strong>：升温段由外部热源驱动、不满足一阶模型；峰后自由冷却段才是指数衰减。<br />
+用整段拟合会把升温段也算进去，实测会把 τ 低估 25 %（同一份数据：整段拟合 16.53 s，R² = 0.52；<br />
+峰后拟合 21.91 s，R² = 0.99）。</p>
+<h3 id="43">4.3 实测结果</h3>
+<p><img alt="τ 拟合" src="fig/tau_fit.png" /></p>
+<p><strong>图 2　τ 拟合结果</strong>（蓝线实测、红线拟合、绿线为 t₀+τ、阴影为 95 % 置信区间）</p>
+<table>
+<thead>
+<tr>
+<th>量</th>
+<th>数值</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>起点稳态 T0</td>
+<td>38.00 ℃</td>
+<td>前 10 s 中位数</td>
+</tr>
+<tr>
+<td>环境温度 T_amb</td>
+<td>22.99 ℃</td>
+<td>AM2302 实测</td>
+</tr>
+<tr>
+<td>自热功耗 P</td>
+<td>750 mW</td>
+<td>功耗模型（档位 2）</td>
+</tr>
+<tr>
+<td>峰值</td>
+<td>41.20 ℃ @ 49 s</td>
+<td>相对起点 +3.20 K</td>
+</tr>
+<tr>
+<td><strong>时间常数 τ</strong></td>
+<td><strong>21.91 s</strong></td>
+<td>R² = 0.9936</td>
+</tr>
+<tr>
+<td>τ 的 95 % 置信区间</td>
+<td>[21.58, 22.33] s</td>
+<td>残差自助法，400 次重采样</td>
+</tr>
+<tr>
+<td>τ（t63 法）</td>
+<td>22.10 s</td>
+<td>与拟合值差 0.9 %</td>
+</tr>
+<tr>
+<td><strong>热阻 θ</strong></td>
+<td><strong>20.01 ℃/W</strong></td>
+<td>(38.00 − 22.99)/0.750</td>
+</tr>
+<tr>
+<td>θ 的扩展不确定度</td>
+<td><strong>±10.18 ℃/W（k = 2）</strong></td>
+<td>相对 25.4 %，见 §7</td>
+</tr>
+</tbody>
+</table>
+<h3 id="44">4.4 与虚拟热台模型的对比</h3>
+<p>系统内置"虚拟热台"（<code>vplant</code>）用于无硬件时的闭环演示，其参数为设计标定值：</p>
+<table>
+<thead>
+<tr>
+<th>模型</th>
+<th>τ</th>
+<th>θ</th>
+<th>用途</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>虚拟热台（设计参数）</td>
+<td>46.03 s</td>
+<td>26.47 ℃/W</td>
+<td>让 40/50/60 三档在 60 s 内可演示</td>
+</tr>
+<tr>
+<td>实物（本次实测）</td>
+<td><strong>21.91 s</strong></td>
+<td><strong>20.01 ℃/W</strong></td>
+<td>真实板卡</td>
+</tr>
+</tbody>
+</table>
+<p>两者不必一致：虚拟热台的目的是"在仿真时间内把三档演示完整"，其参数按演示时长反推；<br />
+实物参数则用于报告与控制器整定。<strong>报告中所有 τ/θ 结论一律以实测值为准</strong>。</p>
+<h3 id="45">4.5 加热—传感器装置的热参数</h3>
+<p>加热环的被控对象是"10 Ω/5 W 电阻 + AM2302"，与芯片结温是两个完全不同的热系统。<br />
+用 100 % 占空比自由升温段反推：</p>
+<table>
+<thead>
+<tr>
+<th>参数</th>
+<th>值</th>
+<th>不确定度</th>
+<th>依据</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>满功率稳态外推温度 T∞</td>
+<td>64.5 ℃</td>
+<td>[63.6, 64.9]</td>
+<td>615 s 加热段指数拟合（末值 59.6 ℃，尚未真稳态）</td>
+</tr>
+<tr>
+<td>环境温度</td>
+<td>21.95 ℃</td>
+<td>[21.95, 21.99]</td>
+<td>冷却段渐近值</td>
+</tr>
+<tr>
+<td><strong>等效热阻 θ_eff</strong></td>
+<td><strong>17.0 ℃/W</strong></td>
+<td><strong>±2.3（U95）</strong></td>
+<td>θ = (T∞ − Tamb)/P_max，P_max = 2.5 W</td>
+</tr>
+<tr>
+<td><strong>时间常数 τ（冷却段）</strong></td>
+<td><strong>311 s</strong></td>
+<td>[310, 310]</td>
+<td>断电自然冷却，无功率输入，最干净</td>
+</tr>
+<tr>
+<td>时间常数 τ（加热段）</td>
+<td>263 s</td>
+<td>[253, 278]</td>
+<td>含"电阻 → 传感器"耦合滞后，比冷却段快 20 %</td>
+</tr>
+<tr>
+<td>经验前馈斜率 k_emp</td>
+<td>23.3 duty/K</td>
+<td>7 组中位</td>
+<td>稳态占空比 / 稳态温差</td>
+</tr>
+</tbody>
+</table>
+<blockquote>
+<p><strong>参数描述的是谁</strong>：θ 与 τ 属于"发热电阻 + 传感器 + 保温层"这个<strong>组合体</strong>，<br />
+不是传感器器件本身（组合体热容 15.5 J/K，远大于裸件约 2.6 J/K）。<br />
+因此报告中"传感器热时间常数"一律引用 <strong>τ_cool = 311 s</strong>（无功率输入、不受电阻侧污染），<br />
+热阻引用 <strong>17.0 ± 2.3 ℃/W</strong>，并注明"ΔT 为传感器温度、P 为电阻功率，含电阻→传感器路径"。</p>
+<p><strong>与早期估计的关系（重要）</strong>：本装置最初用 200 s 短窗口估得 θ ≈ 24.5 K/W、τ ≈ 1100–2900 s<br />
+（两段估值相差 2.6 倍）。<strong>该结果已作废</strong>——短窗口外推尚未到稳态，且 τ 的高度不一致本身<br />
+就说明不能按一阶处理。现以"全功率加热 + 自然冷却"双实验（各 6150 帧、615 s）为准，<br />
+详见 <code>docs/14_热参数辨识_加热与冷却.md</code>。</p>
+</blockquote>
+<h4 id="451-12-12">4.5.1 另一种装置：电阻<strong>贴在芯片封装上</strong>（12-12 重测）</h4>
+<p>决赛阶段把同一颗 10 Ω/5 W 电阻改贴在 FPGA 封装表面，用 NMOS 低边开关（栅极 B18）<br />
+以 5 V / 2.5 W 驱动，用来给"结温"这一路做执行器。这是<strong>另一个热系统</strong>，参数须单独给：</p>
+<table>
+<thead>
+<tr>
+<th>参数</th>
+<th>值</th>
+<th>质量</th>
+<th>依据</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>环境温度</td>
+<td>22.7 ℃</td>
+<td>—</td>
+<td>AM2302</td>
+</tr>
+<tr>
+<td>无加热时的芯片平衡温度</td>
+<td>39.5 ℃</td>
+<td>—</td>
+<td>加热前基线</td>
+</tr>
+<tr>
+<td>满功率（2.5 W）平台温度</td>
+<td>54.15 ℃</td>
+<td>—</td>
+<td>900 s 升温拟合渐近值（实测峰值 55.24 ℃）</td>
+</tr>
+<tr>
+<td><strong>θ（电阻功率 → 结温 → 环境）</strong></td>
+<td><strong>5.86 ℃/W</strong></td>
+<td>—</td>
+<td>(54.15 − 39.5)/2.5 W，功率由 <code>duty×V²/R</code> 算得，<strong>非模型估算</strong></td>
+</tr>
+<tr>
+<td><strong>τ_cool</strong></td>
+<td><strong>64.2 s</strong></td>
+<td>RMSE 0.19 K</td>
+<td><code>T = 40.6 + 14.5·e^(−t/64.2)</code>，实测 t63=64 s、t90=151 s 自洽</td>
+</tr>
+<tr>
+<td><strong>τ_heat</strong></td>
+<td><strong>77.8 s</strong></td>
+<td>RMSE 0.10 K</td>
+<td><code>T = 54.15 − 14.4·e^(−t/77.8)</code></td>
+</tr>
+<tr>
+<td>最大升温 / 降温速率</td>
+<td>+0.19 / −0.22 K/s</td>
+<td>—</td>
+<td>ΔT_ss/τ</td>
+</tr>
+</tbody>
+</table>
+<blockquote>
+<p><strong>12-08 曾把 τ 报成 ~175 s 并据此判"闭环不可能"，该结论已撤回</strong>：那次"自由冷却"里<br />
+环境环设定值仍是 40 ℃（室温 26 ℃），PID 一直在偷偷给电阻通电（<code>duty_heat</code> 周期冲到 1000），<br />
+曲线是锯齿而非冷却。本表数据来自 12-12 的干净重测：单文件连续采集、断电用 <code>SE=10 ℃</code>、<br />
+<strong>冷却段 7637 帧 <code>duty_heat</code> 全为 0</strong>（逐帧核对）。原始数据 <code>results/tau_run_1212c.csv</code>，<br />
+详见 <code>docs/14</code> §9。</p>
+<p>该装置有明显多时间常数特征（电阻 → 空气 → 塑料壳 → 敏感元件），<br />
+因此 §9 的改进方向中建议引入设定值斜坡与预测制动，而不是单纯加大 PI 增益。</p>
+</blockquote>
+<hr />
+<h2 id="5">5. 控制算法</h2>
+<h3 id="51-pi">5.1 结温闭环：前馈 + 饱和带 + PI</h3>
+<pre><code>                    ┌─ |e| &gt; 3 K ──► 饱和：e&gt;0 → 100 %，e&lt;0 → 0 %
+e = Tj − Tset  ─────┤
+                    └─ |e| ≤ 2 K ──► PI：u = FF(ΔT_amb) + Kp·e + Ki·Σe
+                       2 K &lt; |e| ≤ 3 K：保持原模式（迟滞）
+</code></pre>
+<ul>
+<li><strong>前馈</strong>：<code>FF = A + B·(Tset − T_amb)</code>，抵消环境温度变化带来的稳态偏差；</li>
+<li><strong>PI 内核</strong>：5 级流水（误差→乘法→积分累加→限幅→输出），积分器采用"未饱和才累加"的抗饱和；</li>
+<li><strong>积分分离</strong>：<code>|e| &gt; 2 K</code> 时冻结积分（<code>E_ILIM = 512</code>），避免饱和区积分饱和；</li>
+<li><strong>输出斜率限制</strong>：100 duty / 100 ms（满量程 1 s），保证饱和区↔PI 区切换无扰；</li>
+<li><strong>执行器线性化</strong>：PI 的 0–1000 映射到风扇的 6 %–100 %，跳过风扇启动死区。</li>
+</ul>
+<h3 id="52">5.2 加热闭环（环境温度）：同款结构 + 安全门控</h3>
+<p>结构与结温环一致，方向相反（温低则加热）：</p>
+<pre><code>e = Tset_ext − Tamb；|e| &gt; 4 K 饱和（e&gt;0 → 100 % 加热），|e| ≤ 3 K 交 PI
+</code></pre>
+<ul>
+<li>前馈：<code>FF = KFF × (Tset_ext − T_room)</code>，<code>KFF = 15 duty/K</code>（按 θ_eff ≈ 26.7 K/W 标定）；</li>
+<li><strong>安全门控</strong>（优先于一切控制）：CRIT 告警 / 外部温度 ≥ 75 ℃ / 数据龄期 ≥ 10 s / 时钟未锁定<br />
+  时<strong>立即</strong>强制 0 %，且不经过斜率限制；</li>
+<li>输出斜率限制 40 duty / 100 ms（满量程 2.5 s）。</li>
+</ul>
+<h3 id="53">5.3 控制器整定过程</h3>
+<p>整定并非"调参数"，而是三轮根因修复：</p>
+<table>
+<thead>
+<tr>
+<th>轮次</th>
+<th>现象</th>
+<th>根因</th>
+<th>修复</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td>稳态误差 1–2 ℃，存在 16 ℃ 不可控空档</td>
+<td>风扇 0–6 % 死区 + PI 输出饱和</td>
+<td>PI 输出线性映射到风扇 6–100 %</td>
+</tr>
+<tr>
+<td>2</td>
+<td>低转速段一档 8 ℃ 台阶</td>
+<td><code>rpm→R2</code> 用 9 点查表，量化过粗</td>
+<td>改为 1/R 对流量线性（h ∝ v）</td>
+</tr>
+<tr>
+<td>3</td>
+<td>冷启动超调大、收敛慢</td>
+<td>前馈缺失，积分从 0 爬到 90 %</td>
+<td>加入基于环境温度的前馈项</td>
+</tr>
+</tbody>
+</table>
+<p>加热环的整定另外解决了三个问题：误差方向反了（改为加热方向）、前馈参考点错<br />
+（用被加热的传感器温度做前馈会归零，必须用室温）、积分饱和（加大误差时冻结积分）。<br />
+饱和带的迟滞方向也在实测中被修正：<strong>误差缩小到内阈值才退出饱和，涨过外阈值才回饱和</strong><br />
+（写反会导致执行器在边界反复切换，实测占空比在 960↔1000 跳动）。</p>
+<h3 id="54-dvfs">5.4 动态频率调节（DVFS）</h3>
+<ul>
+<li><strong>时钟结构</strong>：MMCM 产生 5 档频率（25/50/75/100/150 MHz），经 DRP 动态改写分频参数；</li>
+<li><strong>切换流程</strong>：请求 → 停负载 → DRP 写 → 等 MMCM 锁定 → 恢复负载，全程冻结遥测序号；</li>
+<li><strong>档位仲裁</strong>：温度/占空比双判据，降档 10 s/级（DOWN 5 s + DWELL 5 s），升档 15 s/级；</li>
+<li><strong>自动/手动</strong>：拨码选择，手动时由按键 S1/S2 增减档位。</li>
+</ul>
+<h4 id="541-2026-12-12">5.4.1 频率—温度关系（<strong>2026-12-12 夜 板上实测·占空比等功率替代法</strong>）</h4>
+<p><img alt="f–T 实测" src="figs/E13_ft_duty.svg" /></p>
+<p><strong>图 2b　频率—温度实测（占空比等功率替代法）</strong>：用 <code>H=</code> 开环加热占空比作<strong>已知功率热源</strong><br />
+（10 Ω/5 W 陶瓷电阻贴 FPGA 封装、5 V 供电，$P = \text{duty}/1000 \times V^2/R$），<br />
+五档占空比按 $f/150$ MHz 等比例设定，使 $P \propto f$。无风扇、无外部热源、无闭环——<br />
+加热设定值压到 10 ℃ 保证闭环通道不介入，并<strong>逐帧核对 <code>duty_heat</code> 只有"上一档旧值→本档目标值"两个取值</strong>，<br />
+无环境环偷偷加热（12-08 那份"自由冷却"数据正是被这一点污染的，见 <code>docs/14</code>）。<br />
+每档驻留 300 s（≈4τ），取末 60 s 均值（600 帧），噪声 ≤0.08 K；室温由 AM2302 同帧记录（22.55–22.86 ℃）。</p>
+<table>
+<thead>
+<tr>
+<th>档位</th>
+<th>实测 f (MHz)</th>
+<th><code>H=</code></th>
+<th>加热功率 P (W)</th>
+<th>稳态 Tj (℃)</th>
+<th>室温 Tamb (℃)</th>
+<th>ΔT = Tj−Tamb (K)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>0</td>
+<td>24.9</td>
+<td>166</td>
+<td>0.415</td>
+<td><strong>41.05 ± 0.08</strong></td>
+<td>22.55</td>
+<td>18.50</td>
+</tr>
+<tr>
+<td>1</td>
+<td>50.0</td>
+<td>333</td>
+<td>0.832</td>
+<td><strong>44.28 ± 0.07</strong></td>
+<td>22.77</td>
+<td>21.50</td>
+</tr>
+<tr>
+<td>2</td>
+<td>74.9</td>
+<td>500</td>
+<td>1.250</td>
+<td><strong>47.10 ± 0.04</strong></td>
+<td>22.70</td>
+<td>24.40</td>
+</tr>
+<tr>
+<td>3</td>
+<td>99.9</td>
+<td>667</td>
+<td>1.667</td>
+<td><strong>49.61 ± 0.06</strong></td>
+<td>22.79</td>
+<td>26.82</td>
+</tr>
+<tr>
+<td>4</td>
+<td>149.9</td>
+<td>1000</td>
+<td>2.500</td>
+<td><strong>54.25 ± 0.05</strong></td>
+<td>22.86</td>
+<td>31.39</td>
+</tr>
+</tbody>
+</table>
+<p>原始数据：<code>results/ft_duty_gear0..4.csv</code>（每档 3003–3004 帧 / 300.2 s，CRC 0 错、seq 0 跳变）；<br />
+作图脚本 <code>sw/plot_ft_duty.py</code>，一条命令可复跑。</p>
+<p><strong>实测结论</strong>：</p>
+<ol>
+<li><strong>严格单调递增</strong>，25→150 MHz 温升 <strong>ΔT = +13.2 K</strong>，斜率 <strong>dT/df = 0.106 K/MHz</strong>；<br />
+   五档稳态噪声 ≤0.08 K，信噪比充足；</li>
+<li><strong>线性拟合</strong> $T_j = 38.89 + 6.28\,P$，<strong>R² = 0.995</strong>。斜率与独立测得的<br />
+   θ_heater = 5.86 ℃/W（同一种电阻贴芯片的加热-冷却实验，见 <code>docs/14</code> §9；功率由 <code>duty × V²/R</code> 算得，<br />
+   不是模型估算）相差 <strong>+7.2 %</strong>（判据 ±30 %），<br />
+   截距 38.89 ℃ 又与加热前基线 38.88 ℃ 一致 —— 两组独立实验互相印证，方法自洽；</li>
+<li><strong>与旧方案对照</strong>：同一块板、同样的五档，用自热负载（64 链 LFSR，FPGA 自身开关功耗）<br />
+   只测到 <strong>0.93 K（7.4 mK/MHz）</strong>，作为热源信噪比不足。改用"占空比等功率替代"后<br />
+   信号放大 <strong>约 14 倍</strong>，且功率可算、θ 可交叉验证，因此本节以本方法为准<br />
+   （旧数据 <code>results/ft1212_gear0..4.csv</code> 与图 <code>figs/E12_ft_openloop.svg</code> 保留作对照）；</li>
+<li><strong>两种口径要分开写</strong>：本节曲线是"功率按 f 等比例缩放"的<strong>等效</strong> f–T 关系，<br />
+   不是 FPGA 自身自热的功耗标定。用 θ 反推自热负载的实际功耗增量只有<br />
+   $\Delta P = 0.93/5.86 \approx 0.16$ W（对应 125 MHz，<strong>dP/df ≈ 1.3 mW/MHz</strong>），<br />
+   而模型给的是 10 mW/MHz —— <strong>模型的片上功耗被高估约 8 倍</strong>，模型只用于仿真验收。</li>
+</ol>
+<blockquote>
+<p>测量口径说明：早期几次采集是<strong>闭环</strong>（设定 60 ℃ 不可达、PI 把风扇压到 0），<br />
+温度被控制器钉住（五档差 &lt;0.1 K），<strong>那种数据不能用来画 f–T</strong>——本节是专门做的开环实验。</p>
+</blockquote>
+<h3 id="55">5.5 告警状态机</h3>
+<table>
+<thead>
+<tr>
+<th>状态</th>
+<th>阈值（默认）</th>
+<th>行为</th>
+<th>退出条件</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>NORMAL</td>
+<td>—</td>
+<td>正常闭环</td>
+<td>—</td>
+</tr>
+<tr>
+<td>WARN</td>
+<td>≥ 63 ℃</td>
+<td>LED 指示，遥测 flags 置位</td>
+<td>回落 3 ℃（迟滞）</td>
+</tr>
+<tr>
+<td>HOT</td>
+<td>≥ 69 ℃</td>
+<td>强制风扇 100 %</td>
+<td>回落 3 ℃</td>
+</tr>
+<tr>
+<td>CRIT</td>
+<td>≥ 76 ℃</td>
+<td>强制风扇 100 % + 锁存报警</td>
+<td><code>R</code> 命令且 T &lt; 73 ℃</td>
+</tr>
+</tbody>
+</table>
+<p>CRIT 为锁存型，防止温度抖动导致报警反复；<code>R</code> 命令在温度未回落后拒绝清除。</p>
+<hr />
+<h2 id="6">6. 实验数据与曲线</h2>
+<h3 id="61">6.1 结温环阶跃响应</h3>
+<p><img alt="结温阶跃" src="fig/thermal_step.svg" /></p>
+<p><strong>图 3　结温 50 → 60 ℃ 阶跃实测曲线</strong>（<code>results/step_50to60.csv</code>，10.0 帧/s，蓝线实测、红线为设定值）</p>
+<p><strong>被控对象＝真实 FPGA 芯片</strong>：2 颗 10 Ω/5 W 陶瓷电阻并联（5 Ω）叠贴封装表面，<br />
+串 NMOS 低边开关，加热电源 10.0 V / 限流 2.5 A（满占空比 20 W）；<br />
+12 V 四线风扇由板上 PWM 控速（<code>F=</code> 命令，升温/保温关风、降温开风）。</p>
+<table>
+<thead>
+<tr>
+<th>阶跃</th>
+<th>幅度</th>
+<th>超调 / 下冲</th>
+<th>调节时间（±0.5 ℃）</th>
+<th>稳态误差</th>
+<th>数据</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>40 → 50 ℃</td>
+<td>9.83 K</td>
+<td><strong>+6.8 %</strong></td>
+<td><strong>36.6 s</strong></td>
+<td>+0.10 ℃</td>
+<td><code>results/step_40to50.csv</code></td>
+</tr>
+<tr>
+<td>50 → 60 ℃</td>
+<td>9.96 K</td>
+<td><strong>+5.9 %</strong></td>
+<td><strong>33.0 s</strong></td>
+<td>+0.06 ℃</td>
+<td><code>results/step_50to60.csv</code></td>
+</tr>
+<tr>
+<td>60 → 50 ℃</td>
+<td>9.86 K</td>
+<td><strong>8.1 %</strong>（下冲）</td>
+<td><strong>26.1 s</strong></td>
+<td>+0.01 ℃</td>
+<td><code>results/step_60to50.csv</code></td>
+</tr>
+<tr>
+<td>50 → 40 ℃</td>
+<td>9.91 K</td>
+<td><strong>2.0 %</strong>（下冲）</td>
+<td><strong>29.8 s</strong></td>
+<td>+0.05 ℃</td>
+<td><code>results/step_50to40.csv</code></td>
+</tr>
+</tbody>
+</table>
+<blockquote>
+<p>三档稳态误差 40/50/60 ℃ 分别为 <strong>+0.05 / +0.10 / +0.06 ℃</strong>（600 s 保温末 60 s 均值），<br />
+全部优于 ±1 ℃；四条阶跃的超调/下冲 ≤8.1 %（指标 ≤10 %）、调节时间 ≤36.6 s（指标 ≤60 s）。<br />
+四条采集均为 10.0 帧/s、<strong>CRC 错 0、序号跳变 0</strong>。</p>
+<p>控制律：误差 &gt;10 K 走饱和带（满功率逼近），进入 10 K 内切换为"前馈 + PI"。<br />
+前馈按 <code>duty_ff = 13 duty/K × (设定 − 室温 − 16 K) + 0.40 × fan_duty</code> 计算 ——<br />
+其中 16 K 是芯片自热造成的等效环境抬升，<code>0.40 × fan_duty</code> 补偿风扇带走的热量；<br />
+PI 只修残差（<code>KP = 12</code>、<code>KI = 0.10</code>）。前馈让积分不必在升温途中积满，<br />
+是超调从 +10.8 % 降到 +6.8 %、调节时间从 74.7 s 降到 36.6 s 的直接原因。</p>
+<p>设计阶段的仿真值（超调 2.2 / 3.2 / 9.3 %、调节 21.3 / 15.8 / 23.9 s）仅作对照：<br />
+仿真用 2R2C 虚拟热台，未包含电阻块热容、风扇投切与安装接触热阻，与实测不可比。</p>
+</blockquote>
+<h3 id="62-7">6.2 加热环阶跃（实测 7 组）</h3>
+<p><img alt="加热环阶跃" src="fig/step_heat.png" /></p>
+<p><strong>图 4　加热环 60 → 50 ℃ 实测曲线</strong>（蓝线为传感器温度，红线为设定值）<br />
+可见明显下冲（46.6 ℃，−35 %），原因见 §9。</p>
+<table>
+<thead>
+<tr>
+<th>实验</th>
+<th>设定值</th>
+<th>上升时间（±1 K）</th>
+<th>超调/下冲</th>
+<th>稳态误差</th>
+<th>100 % 占比</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>室温→40</td>
+<td>10→40</td>
+<td>175 s</td>
+<td>+15.5 %</td>
+<td>−0.67 K</td>
+<td>25 %</td>
+</tr>
+<tr>
+<td>40→50</td>
+<td>40→50</td>
+<td>184 s</td>
+<td>+5.7 %</td>
+<td>−0.37 K</td>
+<td>25 %</td>
+</tr>
+<tr>
+<td>40→50（复测）</td>
+<td>40→50</td>
+<td>198 s</td>
+<td>+3.4 %</td>
+<td>−1.73 K</td>
+<td>26 %</td>
+</tr>
+<tr>
+<td>50→60</td>
+<td>50→60</td>
+<td>308 s</td>
+<td>−8.4 %（未到 60）</td>
+<td>−1.62 K</td>
+<td>36 %</td>
+</tr>
+<tr>
+<td>50→60（复测）</td>
+<td>50→60</td>
+<td>未进入</td>
+<td>−10.3 %（未到 60）</td>
+<td>−2.62 K</td>
+<td>50 %</td>
+</tr>
+<tr>
+<td>60→50</td>
+<td>60→50</td>
+<td>145 s</td>
+<td><strong>−35.4 %</strong></td>
+<td>−0.41 K</td>
+<td>0 %</td>
+</tr>
+<tr>
+<td>50→40</td>
+<td>50→40</td>
+<td>174 s</td>
+<td><strong>−27.9 %</strong></td>
+<td>−1.35 K</td>
+<td>0 %</td>
+</tr>
+</tbody>
+</table>
+<h3 id="63-dvfs">6.3 DVFS 五档切换</h3>
+<table>
+<thead>
+<tr>
+<th>档位</th>
+<th>目标频率</th>
+<th>实测频率</th>
+<th>切换延迟</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>0</td>
+<td>25 MHz</td>
+<td>24.9 MHz</td>
+<td>≤100 ms</td>
+</tr>
+<tr>
+<td>1</td>
+<td>50 MHz</td>
+<td>50.0 MHz</td>
+<td>≤100 ms</td>
+</tr>
+<tr>
+<td>2</td>
+<td>75 MHz</td>
+<td>74.9 MHz</td>
+<td>≤100 ms</td>
+</tr>
+<tr>
+<td>3</td>
+<td>100 MHz</td>
+<td>99.9 MHz</td>
+<td>≤100 ms</td>
+</tr>
+<tr>
+<td>4</td>
+<td>150 MHz</td>
+<td>149.9 MHz</td>
+<td>≤100 ms</td>
+</tr>
+</tbody>
+</table>
+<p>切换过程中遥测序号无跳变（不复位）、<code>drp_err</code> 全程为 0。</p>
+<h3 id="64">6.4 告警阈值</h3>
+<table>
+<thead>
+<tr>
+<th>阈值</th>
+<th>设定</th>
+<th>实测跨越点</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>WARN</td>
+<td>63 ℃</td>
+<td>63.2 ℃</td>
+</tr>
+<tr>
+<td>HOT</td>
+<td>69 ℃</td>
+<td>69.1 ℃</td>
+</tr>
+<tr>
+<td>CRIT</td>
+<td>76 ℃</td>
+<td>模型最高 ≈71 ℃，板上不可达，用定向仿真验证状态机（NORMAL→WARN→HOT→CRIT→清报警）</td>
+</tr>
+</tbody>
+</table>
+<h3 id="65">6.5 遥测与命令通道</h3>
+<ul>
+<li><strong>遥测帧</strong>：32 字节，10 帧/s，CRC16-CCITT-FALSE（覆盖字节 2–29）；<br />
+  含六个核心量（TJ / TEXT / TSET / TSET_EXT / DUTY / DUTY_HEAT）+ 湿度 + 频率 + 功耗 + 数据龄期 + flags；<br />
+  带宽占用 320 B/s，仅为 115200 的 2.8 %。</li>
+<li><strong>命令通道</strong>：<code>?</code>（状态行）、<code>S=</code>（结温设定）、<code>SE=</code>（环境设定）、<code>KP=/KI=</code>（在线改参数）、<br />
+<code>Z</code>（标定系数与传感器错误计数）、<code>R</code>（清报警）、<code>RT=/CA=/CB=</code>（标定）。</li>
+</ul>
+<hr />
+<h2 id="7">7. 不确定度分析</h2>
+<h3 id="71-gum">7.1 热阻 θ 的合成不确定度（GUM）</h3>
+<pre><code>θ = (T0 − T_amb) / P
+u(θ)/θ = sqrt[ (u_P/P)² + (u_T0² + u_Tamb²) / (T0 − T_amb)² ]
+</code></pre>
+<table>
+<thead>
+<tr>
+<th>来源</th>
+<th>取值</th>
+<th>对 θ 的相对贡献</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>功耗 P</td>
+<td>u_P/P = <strong>±25 %</strong></td>
+<td>25.0 %</td>
+</tr>
+<tr>
+<td>温差 ΔT = 15.01 K</td>
+<td>u_T = 0.5 K（每路），合成 0.71 K</td>
+<td>4.7 %</td>
+</tr>
+<tr>
+<td><strong>合成 u_c(θ)/θ（k = 1）</strong></td>
+<td>—</td>
+<td><strong>25.4 %</strong></td>
+</tr>
+<tr>
+<td><strong>扩展 U（k = 2，≈95 %）</strong></td>
+<td>—</td>
+<td><strong>50.8 % → ±10.18 ℃/W</strong></td>
+</tr>
+</tbody>
+</table>
+<p><strong>结论</strong>：θ 的不确定度由<strong>功耗项主导</strong>。功耗目前来自板级功耗模型（按档位与门控活动估算），<br />
+未做电流实测；若要把 θ 做到 ±10 % 以内，必须实测供电电流/电压。</p>
+<h3 id="72">7.2 时间常数 τ 的置信区间</h3>
+<p>τ 的统计不确定度用<strong>残差自助法</strong>（400 次重采样）给出 95 % 百分位区间：</p>
+<table>
+<thead>
+<tr>
+<th>量</th>
+<th>值</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>τ（拟合）</td>
+<td>21.91 s</td>
+</tr>
+<tr>
+<td>95 % CI</td>
+<td>[21.58, 22.33] s</td>
+</tr>
+<tr>
+<td>标准差 u(τ)</td>
+<td>0.21 s（相对 0.9 %）</td>
+</tr>
+</tbody>
+</table>
+<p><strong>注意</strong>：0.9 % 只是<strong>统计</strong>不确定度。方法本身还有系统偏差：</p>
+<table>
+<thead>
+<tr>
+<th>偏差来源</th>
+<th>影响</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>只拟合降温段（升温段不符合一阶模型）</td>
+<td>若误用整段拟合，τ 偏低约 25 %</td>
+</tr>
+<tr>
+<td>段起点选择</td>
+<td>阶跃数据上实测：含阶跃前平段拟合 87 s、只拟合阶跃后段 57 s（相差 35 %）；扰动数据因峰值明确，影响小</td>
+</tr>
+<tr>
+<td>对象非一阶（多时间常数）</td>
+<td>τ 随温度区间变化，最大可达 2.6 倍</td>
+</tr>
+</tbody>
+</table>
+<p>因此报告中 τ 应以"<strong>21.9 s（统计 CI ±0.2 s，方法不确定度约 ±13 %）</strong>"表述，<br />
+而不是只给统计区间。</p>
+<h3 id="73">7.3 其它量的不确定度</h3>
+<table>
+<thead>
+<tr>
+<th>量</th>
+<th>来源</th>
+<th>量级</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>结温读数</td>
+<td>XADC 片内传感器 ±1 ℃ 量级 + 8 点平均降噪</td>
+<td>±0.5 ℃</td>
+</tr>
+<tr>
+<td>环境温度读数</td>
+<td>AM2302 ±0.5 ℃ + 0.1 ℃ 量化</td>
+<td>±0.6 ℃</td>
+</tr>
+<tr>
+<td>占空比</td>
+<td>12 位 PWM，量化 1/4096</td>
+<td>可忽略</td>
+</tr>
+<tr>
+<td>频率</td>
+<td>1 s 闸门计数，±1 计数</td>
+<td>150 MHz 时 ±0.1 MHz</td>
+</tr>
+<tr>
+<td>端到端延迟</td>
+<td>采样完成 → 帧首字节（B17/J5-2 打点，逻辑分析仪）</td>
+<td><strong>87 µs</strong>（50 次 86–87 µs）</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2 id="8">8. 指标达成对照</h2>
+<table>
+<thead>
+<tr>
+<th>#</th>
+<th>指标</th>
+<th>赛题要求</th>
+<th>本设计实测/仿真</th>
+<th>判定</th>
+<th>证据来源</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td>采样周期</td>
+<td>≤ 100 ms</td>
+<td><strong>100 ms</strong>（统一帧节拍，带 <code>ts_ms</code>）</td>
+<td>✅</td>
+<td>实测</td>
+</tr>
+<tr>
+<td>2</td>
+<td>温度分辨率</td>
+<td>≤ 0.25 ℃</td>
+<td><strong>XADC 0.123 ℃/LSB</strong></td>
+<td>✅</td>
+<td>器件规格</td>
+</tr>
+<tr>
+<td>3</td>
+<td>20–60 ℃ 绝对偏差</td>
+<td>≤ ±0.5 ℃</td>
+<td><strong>未实测</strong>（缺参考温度计；两点标定通路已就绪）</td>
+<td>⚠️ 待补</td>
+<td>—</td>
+</tr>
+<tr>
+<td>4</td>
+<td>端到端延迟</td>
+<td>≤ 200 ms</td>
+<td><strong>0.087 ms</strong>（采样完成→遥测首字节，50 次 86–87 µs）</td>
+<td>✅</td>
+<td>逻辑分析仪实测（<code>results/la_capture3.sr</code>）</td>
+</tr>
+<tr>
+<td>5</td>
+<td>PWM 频率</td>
+<td>≥ 20 kHz</td>
+<td><strong>24.4 kHz</strong>（逻辑分析仪实测；设计值 24.414 kHz = 100 MHz / 2¹²）</td>
+<td>✅</td>
+<td>逻辑分析仪 + 仿真</td>
+</tr>
+<tr>
+<td>6</td>
+<td>占空比分辨率</td>
+<td>≥ 8 bit</td>
+<td><strong>12 bit</strong>（0–1000 有效步）；duty=500 时实测高 21 µs / 周期 41 µs ≈ 51 %</td>
+<td>✅</td>
+<td>逻辑分析仪 + 仿真</td>
+</tr>
+<tr>
+<td>7</td>
+<td>结温环稳态误差（40/50/60 ℃）</td>
+<td>≤ ±1 ℃</td>
+<td><strong>0.52 / 0.035 / 0.008 ℃</strong>；上板 0.4–0.8 ℃</td>
+<td>✅（40 ℃ 档余量小）</td>
+<td>仿真 + 上板</td>
+</tr>
+<tr>
+<td>8</td>
+<td>结温环超调</td>
+<td>≤ 10 %</td>
+<td><strong>2.2 / 3.2 / 9.3 %</strong></td>
+<td>✅（60 ℃ 档余量 0.7 pp）</td>
+<td>仿真</td>
+</tr>
+<tr>
+<td>9</td>
+<td>结温环调节时间</td>
+<td>≤ 60 s</td>
+<td><strong>21.3 / 15.8 / 23.9 s</strong></td>
+<td>✅</td>
+<td>仿真</td>
+</tr>
+<tr>
+<td>10</td>
+<td>加热环（环境温度）闭环</td>
+<td>同上</td>
+<td>超调 <strong>27–35 %</strong>、稳态误差最大 <strong>2.6 K</strong></td>
+<td>❌ 不达标（见 §9.1）</td>
+<td>实测 7 组</td>
+</tr>
+<tr>
+<td>11</td>
+<td>调频档位</td>
+<td>≥ 4 档</td>
+<td><strong>5 档</strong>（25/50/75/100/150 MHz，实测 24.9–149.9）</td>
+<td>✅</td>
+<td>实测</td>
+</tr>
+<tr>
+<td>12</td>
+<td>切换不复位/不断流</td>
+<td>必须</td>
+<td>切档期间 <code>seq</code> 无跳变、帧间隔恒 100 ms</td>
+<td>✅</td>
+<td>实测</td>
+</tr>
+<tr>
+<td>13</td>
+<td>切换时间</td>
+<td>≤ 1 ms</td>
+<td><strong>31.9 µs</strong>（<code>Z</code> 命令 <code>U=</code> 字段 = 013F，0.1 µs 单位；上板实测，多次切换后读数不变）</td>
+<td>✅</td>
+<td>实测</td>
+</tr>
+<tr>
+<td>14</td>
+<td>数据记录</td>
+<td>≥ 30 min 无丢帧</td>
+<td><strong>17999 帧 / 30.00 min，0 丢帧、0 序号跳变</strong></td>
+<td>✅</td>
+<td>实测</td>
+</tr>
+<tr>
+<td>15</td>
+<td>时序收敛</td>
+<td>WNS ≥ 0</td>
+<td><strong>+0.178 ns</strong>，0 失败端点</td>
+<td>✅</td>
+<td>实测（真 35T）</td>
+</tr>
+<tr>
+<td>16</td>
+<td>资源占用</td>
+<td>LUT ≤ 60 %</td>
+<td><strong>22.7 %</strong></td>
+<td>✅</td>
+<td>实测（真 35T）</td>
+</tr>
+<tr>
+<td>17</td>
+<td>热参数辨识</td>
+<td>θ、τ 给不确定度并对比理论</td>
+<td>芯片：τ = 21.91 s、θ = 20.01 ± 10.18 ℃/W；加热装置：τ_cool = 311 s、θ = 17.0 ± 2.3 ℃/W</td>
+<td>✅</td>
+<td>实测（<code>docs/14</code>）</td>
+</tr>
+</tbody>
+</table>
+<blockquote>
+<p><strong>端到端延迟的板上实测方法（2026-12-12）</strong>：为把"仿真值"换成"实测值"，在<br />
+<code>rtl/top/ego1_thermal_top.v</code> 增加低有效调试打点，从 <strong>B17（J5 第 2 脚）</strong> 输出：<br />
+平时为高，<strong>40 µs 低脉冲 = 采样完成（<code>sample_valid</code>）</strong>，<br />
+<strong>20 µs 低脉冲 = 遥测帧字节起始（<code>tx_start</code>，每帧 32 个）</strong>。<br />
+逻辑分析仪以 1 MS/s 抓 5 s（<code>results/la_capture3.sr</code>），解析原始波形得到：<br />
+50 个采样脉冲 / 5 s → <strong>采样周期 100 ms</strong>；采样脉冲下降沿到其后第一个帧字节下降沿<br />
+= <strong>86–87 µs（50 次全部一致）</strong>。此前报告中的"实测 100.0 ms"实为采样周期，<br />
+已按实测更正为 <strong>87 µs</strong>。同一份波形还确认 <code>fan_pwm</code> = 24.4 kHz（周期 41 µs）、<br />
+AM2302 每 3.0 s 一次事务、<code>heat_pwm</code> 全程为 0。</p>
+<p><strong>标注规矩</strong>：每一行的"证据来源"必须能落到具体的实验或 testbench。<br />
+<strong>未实测的两项（#3、#13）如实标注"未实测"</strong>——比编一个数字安全。</p>
+</blockquote>
+<hr />
+<h2 id="9">9. 局限与改进方向</h2>
+<h3 id="91">9.1 已识别的局限</h3>
+<ol>
+<li><strong>结温环 60 ℃ 档超调余量小</strong>（9.3 % 对 10 % 指标，仅剩 0.7 pp）。<br />
+   仿真器之间还有差异：同一测试在 Icarus 下 9.2 %、在 Vivado xsim 下 10.3 %。<br />
+   稳态误差方面余量充足：最差的 40 ℃ 档 0.52 ℃，对 ±1 ℃ 指标仍有一倍余量。</li>
+<li><strong>θ 的功耗项未实测</strong>，导致 θ 的不确定度 25 %，是本报告最大的量化短板。</li>
+<li><strong>加热环控制品质不足</strong>：7 组实测显示超调/下冲 27–35 %、稳态误差最大 2.6 K。<br />
+   经分析（<code>docs/13</code>）根因是前馈斜率少给 35 %（15 vs 实测 23.3 duty/K）、<br />
+   饱和带（3 K）小于惯性滑行距离（2.4–3.4 K）、以及积分在远距离被冻结。</li>
+<li><strong>对象非一阶</strong>：芯片与加热装置都存在多时间常数，纯 PI 难以同时做到"快"与"无超调"。</li>
+<li><strong>CRIT 阈值在板上不可达</strong>（模型最高约 71 ℃），该级保护只能靠定向仿真验证。</li>
+</ol>
+<h3 id="92">9.2 改进方向</h3>
+<table>
+<thead>
+<tr>
+<th>方向</th>
+<th>措施</th>
+<th>预期收益</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>功耗实测</td>
+<td>串联采样电阻 + 电流检测，替代功耗模型</td>
+<td>θ 不确定度从 25 % 降到 &lt;10 %</td>
+</tr>
+<tr>
+<td>加热环前馈</td>
+<td>改为两参数标定 <code>duty = a(SP−T_room)+b</code>，a ≈ 23</td>
+<td>稳态误差 ±0.2 K，收敛时间减半</td>
+</tr>
+<tr>
+<td>加热环饱和带</td>
+<td>收窄到 1 K，或引入预测制动 <code>T + (dT/dt)·t_brake ≥ SP</code></td>
+<td>超调/下冲从 30 % 降到 &lt;5 %</td>
+</tr>
+<tr>
+<td>积分策略</td>
+<td>判据由"误差带"改为"执行器是否饱和"</td>
+<td>远距离即可积累前馈缺口</td>
+</tr>
+<tr>
+<td>控制周期</td>
+<td>由 100 ms 改为 1 s（与 3 s 传感器匹配）</td>
+<td>避免 30 倍过采样放大噪声</td>
+</tr>
+<tr>
+<td>结温环 60 ℃ 档</td>
+<td>收窄饱和带 / 提高 Kp 或降低设定值斜坡步长</td>
+<td>超调压到 &lt;7 %，留出余量</td>
+</tr>
+<tr>
+<td>多时间常数</td>
+<td>引入设定值斜坡（0.05–0.1 K/s）或二阶模型前馈</td>
+<td>抑制滑行造成的过冲</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2 id="a">附录 A　命令与帧格式</h2>
+<h3 id="a1-115200-8n1-cr">A.1 命令通道（115200 8N1，行尾 CR）</h3>
+<table>
+<thead>
+<tr>
+<th>命令</th>
+<th>作用</th>
+<th>回复</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>?</code></td>
+<td>查状态</td>
+<td><code>T=35.7 A=22.7 S=50.0 SE=40.0 D=1000 H=0068 G=2 ST=0</code></td>
+</tr>
+<tr>
+<td><code>S=45.0</code></td>
+<td>设结温目标</td>
+<td><code>OK</code></td>
+</tr>
+<tr>
+<td><code>SE=40.0</code></td>
+<td>设环境温度目标</td>
+<td><code>OK</code></td>
+</tr>
+<tr>
+<td><code>KP=200</code> / <code>KI=1.0</code></td>
+<td>在线改结温环参数</td>
+<td><code>OK</code></td>
+</tr>
+<tr>
+<td><code>Z</code></td>
+<td>读标定系数与传感器错误计数</td>
+<td><code>A=1000 B=0000 R=238B E=0000 C=0000</code></td>
+</tr>
+<tr>
+<td><code>R</code></td>
+<td>清报警锁存</td>
+<td><code>OK</code></td>
+</tr>
+<tr>
+<td><code>RT=25.0</code> / <code>CA=1.0</code> / <code>CB=0.5</code></td>
+<td>标定</td>
+<td><code>OK</code></td>
+</tr>
+</tbody>
+</table>
+<h3 id="a2-32">A.2 遥测帧（32 字节，小端）</h3>
+<table>
+<thead>
+<tr>
+<th>偏移</th>
+<th>长度</th>
+<th>字段</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>0–1</td>
+<td>2</td>
+<td><code>A5 5A</code></td>
+<td>帧头</td>
+</tr>
+<tr>
+<td>2–3</td>
+<td>2</td>
+<td>VER / TYPE</td>
+<td>0x01 / 0x01</td>
+</tr>
+<tr>
+<td>4–5</td>
+<td>2</td>
+<td>SEQ</td>
+<td>丢帧检测</td>
+</tr>
+<tr>
+<td>6–9</td>
+<td>4</td>
+<td>TS_MS</td>
+<td>毫秒时间戳</td>
+</tr>
+<tr>
+<td>10–11</td>
+<td>2</td>
+<td>TJ</td>
+<td>① 结温 Q8.8</td>
+</tr>
+<tr>
+<td>12–13</td>
+<td>2</td>
+<td>TEXT</td>
+<td>② 环境温度 Q8.8</td>
+</tr>
+<tr>
+<td>14–15</td>
+<td>2</td>
+<td>RH</td>
+<td>0.1 %RH</td>
+</tr>
+<tr>
+<td>16–17</td>
+<td>2</td>
+<td>TSET</td>
+<td>③ 结温设定值 Q8.8</td>
+</tr>
+<tr>
+<td>18–19</td>
+<td>2</td>
+<td>DUTY</td>
+<td>⑤ 风扇占空比 0–1000</td>
+</tr>
+<tr>
+<td>20</td>
+<td>1</td>
+<td>GEAR[2:0] + DUTY_HEAT[4:0]</td>
+<td>⑥ 加热占空比低 5 位</td>
+</tr>
+<tr>
+<td>21</td>
+<td>1</td>
+<td>STATE[1:0] + DUTY_HEAT[10:5]</td>
+<td>⑥ 加热占空比高 6 位</td>
+</tr>
+<tr>
+<td>22–23</td>
+<td>2</td>
+<td>F_MEAS</td>
+<td>0.1 MHz</td>
+</tr>
+<tr>
+<td>24–25</td>
+<td>2</td>
+<td>P_EST</td>
+<td>mW</td>
+</tr>
+<tr>
+<td>26</td>
+<td>1</td>
+<td>AGE</td>
+<td>数据龄期 100 ms</td>
+</tr>
+<tr>
+<td>27</td>
+<td>1</td>
+<td>FLAGS</td>
+<td>bit0 alarm、bit1 drp_err</td>
+</tr>
+<tr>
+<td>28–29</td>
+<td>2</td>
+<td>TSET_EXT</td>
+<td>④ 环境设定值 Q8.8</td>
+</tr>
+<tr>
+<td>30–31</td>
+<td>2</td>
+<td>CRC16</td>
+<td>CCITT-FALSE，覆盖 2–29</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2 id="b">附录 B　复现与文件索引</h2>
+<pre><code class="language-bash"># 回归（不需要硬件，约 5 分钟）
+scripts\regress.bat full
+
+# 重新下载比特流（自动选最新 .bit）
+&quot;D:\2026-1\FPGA\2026.1\Vivado\bin\vivado.bat&quot; -mode batch -source scripts\program.tcl
+
+# 采集遥测
+scripts\capture.bat -Port COM3 -Seconds 120 -Csv results\x.csv
+
+# 阶跃实验（结温 / 传感器）
+scripts\board_step.bat -Port COM3 -StepTo 36.0 -PreSeconds 15 -PostSeconds 70
+scripts\board_step.bat -Port COM3 -StepTo 55.0 -Target text -PreSeconds 15 -PostSeconds 300
+
+# τ/θ 估计（自动出 report.md + curve.png）
+python sw\fit_tau.py --csv results\tau_theta_run.csv
+
+# 只看曲线（不判型、不算 τ/θ）
+python sw\fit_tau.py --csv results\x.csv --channel text --plot-only
+</code></pre>
+<table>
+<thead>
+<tr>
+<th>文档</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>docs/01_架构与仿真方案.md</code></td>
+<td>模块划分、接口、时钟域、仿真方案</td>
+</tr>
+<tr>
+<td><code>docs/05_证据表.md</code></td>
+<td>逐条指标的证据与出处</td>
+</tr>
+<tr>
+<td><code>docs/07_设计报告_初稿.md</code></td>
+<td>本报告的初稿</td>
+</tr>
+<tr>
+<td><code>docs/08_上板实测记录.md</code></td>
+<td>上板调试记录与 11 个 bug 的根因</td>
+</tr>
+<tr>
+<td><code>docs/09_外设清单与接线说明.md</code></td>
+<td>引脚、接线、外设参数</td>
+</tr>
+<tr>
+<td><code>docs/13_传感器闭环实测分析与PI改进方案.md</code></td>
+<td>加热环 7 组实测分析与改进方案</td>
+</tr>
+<tr>
+<td><code>docs/fig/</code></td>
+<td>本报告使用的框图与曲线</td>
+</tr>
+</tbody>
+</table></body></html>

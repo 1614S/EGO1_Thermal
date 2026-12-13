@@ -39,6 +39,8 @@ module ext_loop #(
     input  wire        [15:0] ki_q8_8,
     input  wire               heater_en,     // 0 = 强制关断（告警/超温/数据失效）
     input  wire        [7:0]  kff_sel,       // 前馈增益 duty/K（环境环 22，芯片环 10）
+    input  wire signed [15:0] t_self,        // 自热等效偏置（Q8.8）：芯片自热≈把"等效环境"抬高
+    input  wire        [10:0] fan_duty,      // 风扇占空比 0…1000：风越大，加热要多出一份功率
     output wire        [10:0] duty,
     output reg                bang,          // 1 = 处于饱和区（便于观测/调试）
     output wire               saturated
@@ -49,7 +51,11 @@ module ext_loop #(
     //   必须用**室温**做参考：被加热的传感器到达设定值后 (Tset−T)=0，
     //   用它做前馈会得到 0，稳态只能靠积分硬撑（超调大、易饱和）。
     //------------------------------------------------------------------
-    wire signed [16:0] dt    = $signed({1'b0, sp_ext}) - $signed({1'b0, t_room});
+    // 2026-12-13：加自热偏置。芯片满速空转时结温平衡在 ≈40 ℃（FPGA 自热约 2.4 W），
+    //   所以"电阻要出多少功率"应该按 (设定 − 等效环境) 算，等效环境 = 实测室温 + 16 K。
+    //   不加这个偏置时，40 ℃ 档前馈会凭空灌 160 duty（那一档实际只需要 0），
+    //   50/60 ℃ 档前馈又偏高 30 %，两头都错。
+    wire signed [16:0] dt    = $signed({1'b0, sp_ext}) - $signed({1'b0, t_room}) - $signed(t_self);
 
     // 两级流水：dt 先打一拍，再做乘法。
     //   原因：KFF_NUM 从 15 加到 25 后，"减法→乘法→移位→限幅"这条组合链
@@ -72,12 +78,20 @@ module ext_loop #(
     wire signed [16:0] ff_s  = (dt_r > 17'sd0) ? (ff_m_r >>> 8) : 17'sd0;
     wire        [10:0] ff_d  = (ff_s > 17'sd1000) ? 11'd1000 : ff_s[10:0];
 
+    // 2026-12-13：风扇前馈补偿。实测 50 ℃ 稳态：无风 230 duty、全风 574 duty，
+    //   差 344 duty ≈ 0.34 duty/(1% 风)。风扇一变，光靠积分去补会拖出极限环
+    //   （实测 duty 0↔700、T 抖 ±1.2 K）。这里按 0.40 的比例直接补进去。
+    wire [21:0] fan_ff_m = fan_duty * 11'd410;              // ×0.400
+    wire [10:0] fan_ff   = (fan_ff_m[21:10] > 11'd1000) ? 11'd1000 : fan_ff_m[21:10];
+    wire [11:0] ff_sum   = {1'b0, ff_d} + {1'b0, fan_ff};
+    wire [10:0] ff_tot   = (ff_sum > 12'd1000) ? 11'd1000 : ff_sum[10:0];
+
     // 打一拍：减法 + 限幅 + PI 的 32 位加法原来挤在同一拍里（19 级 / 15 个 CARRY4，
     // WNS −1.19 ns）。PI 每 100 ms 才更新一次，多一拍完全无影响。
     reg [10:0] ff_d_r;
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) ff_d_r <= 11'd0;
-        else        ff_d_r <= ff_d;
+        else        ff_d_r <= ff_tot;      // 含风扇补偿，同样打一拍（时序链不延长）
     end
 
     //------------------------------------------------------------------
