@@ -52,8 +52,12 @@ table {
     width: 100%;
     margin: 8pt 0;
     font-size: 9.5pt;
-    page-break-inside: avoid;
+    /* 长表格允许跨页（表头重复），只禁止单行被劈开；
+       若用 page-break-inside: avoid，11 行以上的表会把整页撑空 */
+    page-break-inside: auto;
 }
+tr { page-break-inside: avoid; }
+thead { display: table-header-group; }
 th, td { border: 1px solid #bbb; padding: 3pt 5pt; vertical-align: top; }
 th { background: #eef3f8; font-weight: 600; }
 tr:nth-child(even) td { background: #fafbfc; }
