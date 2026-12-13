@@ -33,6 +33,11 @@ module tb_ext_loop;
         .kp_q8_8  (16'd512),      // Kp = 2 duty/C
         .ki_q8_8  (16'd3),        // Ki = 0.01 duty/(C*sample)
         .heater_en(1'b1),
+        // 2026-12-13：ext_loop 新增三个端口（芯片环复用同一模块后加的），
+        //   这里不接会让内部乘法链变 X（duty 显示 x）。环境环取默认口径：
+        .kff_sel  (8'd22),        // 环境环前馈增益 22 duty/K
+        .t_self   (16'sd0),       // 无自热偏置
+        .fan_duty (11'd0),        // 环境模式不做风扇补偿
         .duty     (duty),
         .bang     (bang),
         .saturated(sat)
