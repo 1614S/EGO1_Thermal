@@ -144,7 +144,11 @@ f–T 曲线（2026-12-13 00:08 实测） | **占空比等功率替代法（`H=`
 6. 以为风扇蓝线可以悬空/斩 GND → 悬空 = 100 % 全速；斩 GND 会让 tach 失效。
 7. **`cmd_proc` 与 `frame_pack` 会互相等死锁**：frame_pack 发帧等 `cmd_busy` 落下、cmd_proc 回包等 `fb_busy` 落下，任何"回包同时插帧"都会永久卡死（12-12 发 `D` 实测：遥测全停、只能重烧）。已修：① dump 只在 `!cmd_busy && !frame_busy` 时插帧；② frame_pack 加 300 µs 超时放弃本帧。**以后任何"在命令回包期间启动发送"的新功能都要按这两条设计。**
 8. **A15（J5 第 3 脚，XADC 的 AD10P 模拟输入对）不能作 FPGA 输出**——12-12 夜实测：给它分配 `dbg_sample` 后波形恒 0，且**两次互换探头**（A15↔B17）确认是引脚本身无输出，不是接线。它只当 `fan_tach` 数字输入用过。**以后调试打点一律用 B17（J5 第 2 脚），多个打点信号靠脉宽/极性区分**（现为低有效：40 µs 低=采样、20 µs 低=帧字节）。
-9. **逻辑分析仪**：Saleae/CWAV `0925:3881`，本机用 `C:\Program Files (x86)\sigrok\PulseView\zadig.exe` 装 WinUSB 一次即可；PulseView 0.3 抓（1 MHz、8 通道），`.sr` 存 `results/`，用 `D:\KimiData\...\.venv\Scripts\python3.exe` + zipfile/numpy 解 `logic-1-1`（1 字节 8 通道，bit n = Dn）。已实测：**fan_pwm 24.4 kHz、duty=500 时高电平 51 %**（指标"PWM ≥20 kHz/≥8 bit"的板上证据）。
+9. **比特流是 SRAM 易失的，断电/重插 USB 就没了**（`.work/program.tcl` 用 `program_hw_devices`，不写 flash）。
+   症状：COM4 在（FTDI VID_0403/PID_6010 枚举正常）但**一个字节都不发**——发 `?` 0 字节、裸读 3 s 0 字节。
+   本机**没有 Vivado**（只有 `E:\tool\2025.2`，外置盘，用前必须插），所以恢复比特流要么插 E 盘跑
+   `E:\tool\2025.2\Vivado\bin\vivado.bat -mode batch -source .work\program.tcl`（不重新综合），要么等 ta 接好。
+10. **逻辑分析仪**：Saleae/CWAV `0925:3881`，本机用 `C:\Program Files (x86)\sigrok\PulseView\zadig.exe` 装 WinUSB 一次即可；PulseView 0.3 抓（1 MHz、8 通道），`.sr` 存 `results/`，用 `D:\KimiData\...\.venv\Scripts\python3.exe` + zipfile/numpy 解 `logic-1-1`（1 字节 8 通道，bit n = Dn）。已实测：**fan_pwm 24.4 kHz、duty=500 时高电平 51 %**（指标"PWM ≥20 kHz/≥8 bit"的板上证据）。
 
 ---
 
