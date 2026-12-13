@@ -4,6 +4,9 @@
 # Windows 批处理必须 CRLF
 *.bat text eol=crlf
 
+# 原始实验数据：保持字节原样（CRLF 是采集脚本的输出格式，不要归一化）
+*.csv -text
+
 # 二进制
 *.png binary
 *.jpg binary
