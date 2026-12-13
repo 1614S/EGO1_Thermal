@@ -72,6 +72,7 @@ module cmd_proc (
                      C_KP = 4'd4, C_KI = 4'd5, C_RT = 4'd6,
                      C_CA = 4'd7, C_CB = 4'd8, C_SE = 4'd9, C_D = 4'd10,
                      C_G = 4'd11, C_L = 4'd12, C_H = 4'd13,
+                     C_FAN = 4'd14,
                      C_BAD = 4'd15;
 
     reg [3:0]  st;
@@ -292,6 +293,8 @@ module cmd_proc (
                         code <= C_L;  nstart <= 5'd2; st <= S_NUM;   // L=n：软件设负载级数
                     end else if (lbuf[0] == 8'h48 && lbuf[1] == 8'h3D) begin
                         code <= C_H;  nstart <= 5'd2; st <= S_NUM;   // H=n：开环加热占空比
+                    end else if (lbuf[0] == 8'h46 && lbuf[1] == 8'h3D) begin
+                        code <= C_FAN; nstart <= 5'd2; st <= S_NUM;   // F=n：风扇占空比（芯片模式也能改）
                     end else begin
                         code <= C_BAD; st <= S_ACT;
                     end
@@ -508,6 +511,15 @@ module cmd_proc (
                             wr_data <= ((v_int == 16'd0) || (v_int > 16'd1000))
                                        ? 32'd0
                                        : {20'd0, 1'b1, v_int[10:0]};
+                            put_ok;
+                        end
+                        C_FAN: begin
+                            wr_en   <= 1'b1;
+                            wr_addr <= 6'h06;                      // FAN_MAN(0x06)
+                            // bit11 = 使能（F=0 也是"使能 + 占空比 0"，风扇真停）；
+                            // 只有没发过 F= 时才回落到芯片模式的 50 % 基础转速。
+                            wr_data <= {20'd0, 1'b1,
+                                        ((v_int > 16'd1000) ? 11'd1000 : v_int[10:0])};
                             put_ok;
                         end
                         default: put_err;

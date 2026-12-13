@@ -19,10 +19,12 @@
 // 安全：heater_en=0 时输出**立即**清零（不走斜率限制）。
 //======================================================================
 module ext_loop #(
-    // 前馈增益：duty_ff = (Tset − T_room)[Q8.8] × KFF_NUM / 256
-    parameter integer KFF_NUM  = 22,      // 25 duty/K（2026-11-22 二次标定：实测耦合远差于
-                                          //   首次标定的 θ_eff≈26.7 K/W，SE=40 时 15 duty/K
-                                          //   只给 22.5 %，稳态掉到 36~37 ℃ 撑不住）
+    // 前馈增益改成端口 kff_sel（2026-12-13）：
+    //   环境环用 22 duty/K（按"电阻+传感器"标定，见下）；
+    //   芯片环原来把前馈置 0（t_room 接成 setpoint），稳态占空比全靠积分攒，
+    //   实测 50/60 ℃ 阶跃超调 +10.8 %/+12.6 %、调节 75/107 s —— 全卡在积分上。
+    //   给芯片环单独一个 ≈10 duty/K 的前馈后，积分只修残差，超调和尾巴都能压下来。
+    parameter integer KFF_NUM  = 22,      // 默认值仅作兼容，实际由 kff_sel 端口给
     parameter integer BAND_Q88 = 768,     // 3.0 K：进入 PI 区
     parameter integer HYST_Q88 = 1024,    // 4.0 K：退回饱和区
     parameter integer SLEW     = 40       // 每 100 ms 最多变化 40 duty（0→1000 约 2.5 s）
@@ -36,6 +38,7 @@ module ext_loop #(
     input  wire        [15:0] kp_q8_8,
     input  wire        [15:0] ki_q8_8,
     input  wire               heater_en,     // 0 = 强制关断（告警/超温/数据失效）
+    input  wire        [7:0]  kff_sel,       // 前馈增益 duty/K（环境环 22，芯片环 10）
     output wire        [10:0] duty,
     output reg                bang,          // 1 = 处于饱和区（便于观测/调试）
     output wire               saturated
@@ -63,7 +66,7 @@ module ext_loop #(
     reg signed [20:0] ff_m_r;
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) ff_m_r <= 21'sd0;
-        else        ff_m_r <= dt_r * KFF_NUM;
+        else        ff_m_r <= dt_r * $signed({1'b0, kff_sel});
     end
 
     wire signed [16:0] ff_s  = (dt_r > 17'sd0) ? (ff_m_r >>> 8) : 17'sd0;

@@ -25,7 +25,7 @@ module reg_file (
     output wire        [15:0] cal_a,
     output wire signed [15:0] cal_b,
     output wire        [2:0]  gear_man,
-    output wire        [10:0] duty_man,
+    output wire        [11:0] duty_man,     // bit11 = 使能（F= 命令置位），[10:0] = 占空比
     output wire        [3:0]  control,       // {load_en, fan_man, auto_gear, log_en}
     output wire        [11:0] heat_man,      // {en, duty[10:0]}：加热开环占空比（H= 命令）
     output wire        [31:0] scratch,
@@ -70,7 +70,7 @@ module reg_file (
     assign cal_a    = r_cal_a;
     assign cal_b    = r_cal_b;
     assign gear_man = r_gear[2:0];
-    assign duty_man = r_duty_man[10:0];
+    assign duty_man = r_duty_man[11:0];
     assign control  = r_ctrl;
     assign heat_man = r_heat_man;
     assign scratch  = r_scratch;
@@ -168,4 +168,3 @@ module reg_file (
     end
 
 endmodule
-

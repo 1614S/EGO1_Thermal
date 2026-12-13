@@ -225,7 +225,7 @@ module ego1_thermal_top (
     wire [15:0] kp, ki;
     wire [15:0] th_warn, th_hot, th_crit;
     wire [2:0]  gear_man;
-    wire [10:0] duty_man;
+    wire [11:0] duty_man;          // bit11 = 使能（F= 已发过），[10:0] = 占空比
     wire [3:0]  control;
 wire [31:0] scratch;
 wire [11:0] heat_man;          // H= 命令：{en, duty[10:0]}，开环加热占空比
@@ -537,14 +537,22 @@ wire [11:0] heat_man;          // H= 命令：{en, duty[10:0]}，开环加热占
     // 注意：不能用 sw[4]——它是自检图案开关（拨上数码管显示 1.234）
     wire chip_heat_mode = sw[7];
     wire signed [15:0] hl_fb    = chip_heat_mode ? tj_filt : text_filt;
-    wire signed [15:0] hl_troom = chip_heat_mode ? setpoint : text_filt;
+    // 2026-12-13：芯片模式的前馈参考从"设定值（=前馈 0）"改成**实测室温**，
+    //   这样前馈能直接把稳态占空比给出来，积分只修残差。
+    //   原来是 chip_heat_mode ? setpoint : text_filt —— 芯片环完全没有前馈，
+    //   实测 50/60 ℃ 阶跃超调 +10.8 %/+12.6 %、调节 75/107 s，全是积分攒出来的。
+    wire signed [15:0] hl_troom = text_filt;
+    // 芯片环的前馈增益：20 W 档、风扇 50 % 常开、60 ℃ 稳态约 300~450 duty / 36 K
+    localparam [7:0] KFF_CHIP = 8'd10;
+    localparam [7:0] KFF_ENV  = 8'd22;
     localparam [10:0] FAN_BASE_DUTY = 11'd500;   // 芯片模式下风扇固定 50 %，提供基础散热
 
-    // 芯片加热模式下风扇固定基础转速（不参与调节，避免与加热环互相打架）；
-    // 否则仍走原来的"告警强制 100 % / 手动 / PI"三级选择。
-    assign duty = chip_heat_mode ? FAN_BASE_DUTY :
+    // 芯片加热模式：默认固定基础转速；一旦发过 F=n（FAN_MAN 使能），就按 F 值走，
+    //   这样实验时可以在"升温关风 / 降温全风"之间投切，而不用手动拔 12 V。
+    // 环境模式仍走原来的"告警强制 100 % / 手动 / PI"三级选择。
+    assign duty = chip_heat_mode ? (duty_man[11] ? duty_man[10:0] : FAN_BASE_DUTY) :
                   fan_max ? 11'd1000 :
-                  (control[1] ? duty_man : fan_duty_hy);
+                  (control[1] ? duty_man[10:0] : fan_duty_hy);
 
     // 执行器线性化：PI 的 0…1000 映射到风扇的 6%…100%，跳过 0–6% 的死区。
     // 不这么做，PI 输出落在 0…60 时风扇不转，闭环会出现一个"不可控空档"。
@@ -623,7 +631,7 @@ wire [11:0] heat_man;          // H= 命令：{en, duty[10:0]}，开环加热占
         .rst_n    (rst_sys_n),
         .update   (sample_valid),
         .t_ext    (hl_fb),
-        .t_room   (hl_troom),        // 芯片模式给 sp（前馈=0）；环境模式用实测室温
+        .t_room   (hl_troom),        // 实测室温（两种模式都用它做前馈参考）
         .sp_ext   (chip_heat_mode ? setpoint : setpoint_ext),
         // 2026-11-22 二次整定：实测热耦合远差于仿真，原 Kp=2 / Ki=0.02 太软，
         //   SE=40 时占空比长期停在 20 % 多、稳态掉到 36~37 ℃。
@@ -634,6 +642,7 @@ wire [11:0] heat_man;          // H= 命令：{en, duty[10:0]}，开环加热占
         //   环境模式仍用原来的 16/2.0，不动它已标定好的 7 组阶跃。
         .kp_q8_8  (chip_heat_mode ? kp : 16'd4096),
         .ki_q8_8  (chip_heat_mode ? ki : 16'd512),
+        .kff_sel  (chip_heat_mode ? KFF_CHIP : KFF_ENV),
         .heater_en(heater_en),
         .duty     (duty_ext),
         .bang     (ext_bang),
