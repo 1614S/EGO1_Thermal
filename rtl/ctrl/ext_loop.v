@@ -81,23 +81,49 @@ module ext_loop #(
     // 2026-12-13：风扇前馈补偿。实测 50 ℃ 稳态：无风 230 duty、全风 574 duty，
     //   差 344 duty ≈ 0.34 duty/(1% 风)。风扇一变，光靠积分去补会拖出极限环
     //   （实测 duty 0↔700、T 抖 ±1.2 K）。这里按 0.40 的比例直接补进去。
-    wire [21:0] fan_ff_m = fan_duty * 11'd410;              // ×0.400
+    // 2026-12-15：fan_duty 先打一拍。top 的风扇 mux（手动/自动）→ 乘 0.40 →
+    //   加法 → 限幅 → ff_base_r 这条链 WNS −0.178 ns（2 个端点失败），
+    //   PI 每 100 ms 才用一次前馈，多一拍没有影响。
+    reg  [10:0] fan_duty_r;
+    always @(posedge clk or negedge rst_n) begin
+        if (!rst_n) fan_duty_r <= 11'd0;
+        else        fan_duty_r <= fan_duty;
+    end
+    wire [21:0] fan_ff_m = fan_duty_r * 11'd410;            // ×0.400
     wire [10:0] fan_ff   = (fan_ff_m[21:10] > 11'd1000) ? 11'd1000 : fan_ff_m[21:10];
     wire [11:0] ff_sum   = {1'b0, ff_d} + {1'b0, fan_ff};
-    wire [10:0] ff_tot   = (ff_sum > 12'd1000) ? 11'd1000 : ff_sum[10:0];
+    wire [10:0] ff_base  = (ff_sum > 12'd1000) ? 11'd1000 : ff_sum[10:0];
+
+    //------------------------------------------------------------------
+    // 前馈自整定（2026-12-15）产生的偏置
+    //   稳态时把 PI 积分的一半搬到 ff_bias 上（pi_ctrl 的积分同时减去同样多），
+    //   输出不变（bumpless），积分逐次回零 —— 稳态占空比就由前馈承担。
+    //   这样换供电电压/换电阻/换环境后，前馈自己学会，不必重调 KFF。
+    //------------------------------------------------------------------
+    reg  signed [12:0] ff_bias;                 // duty，可为负（前馈偏大时）
+    reg        [10:0]  ff_base_r;
+    always @(posedge clk or negedge rst_n) begin
+        if (!rst_n) ff_base_r <= 11'd0;
+        else        ff_base_r <= ff_base;
+    end
+    wire signed [13:0] ff_bias_sum = $signed({3'b0, ff_base_r}) +
+                                     $signed({{1{ff_bias[12]}}, ff_bias});
+    wire        [10:0] ff_tot = (ff_bias_sum > 14'sd1000) ? 11'd1000 :
+                                (ff_bias_sum < 14'sd0)    ? 11'd0 : ff_bias_sum[10:0];
 
     // 打一拍：减法 + 限幅 + PI 的 32 位加法原来挤在同一拍里（19 级 / 15 个 CARRY4，
     // WNS −1.19 ns）。PI 每 100 ms 才更新一次，多一拍完全无影响。
     reg [10:0] ff_d_r;
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) ff_d_r <= 11'd0;
-        else        ff_d_r <= ff_tot;      // 含风扇补偿，同样打一拍（时序链不延长）
+        else        ff_d_r <= ff_tot;      // 含风扇补偿 + 自整定偏置（时序链不延长）
     end
 
     //------------------------------------------------------------------
     // PI（复用结温环的模块；积分分离阈值 2 K，避免饱和区积分饱和）
     //------------------------------------------------------------------
     wire [10:0] duty_pi;
+    wire signed [20:0] pi_integ;        // pi_ctrl 当前积分（Q8.8 duty）
     // E_ILIM = 3 K：与饱和区边界对齐。原来取 2 K 时，误差 2~3 K 的区间里
     // 积分被冻结、Kp 只能扣 32 duty，前馈偏大就卡住不动（实测卡在 42.2 ℃ / 34 %）。
     // E_ILIM 从 3 K 提到 12 K（2026-12-12）。
@@ -105,6 +131,8 @@ module ext_loop #(
     //   压在 3 K 以上 → 积分永远进不来 → 死锁在 46.4 ℃（设定 50 ℃，ess −3.6 K）。
     //   这颗植物满占空比 14.6 K 增益，P 项在 3 K 误差时只有 ~500 duty，
     //   必须让积分参与才能把 ess 压到 ±1 K 内。
+    reg        i_sub_en_q;              // 自整定搬移脉冲（给 pi_ctrl）
+    reg signed [20:0] i_sub_r;          // 搬走的积分（Q8.8 duty）
     pi_ctrl #(.INVERT_ERROR(1), .SP_RAMP(64), .E_ILIM(3072)) u_pi_ext (
         .clk      (clk),
         .rst_n    (rst_n),
@@ -116,7 +144,10 @@ module ext_loop #(
         .ki_q8_8  (ki_q8_8),
         .ff_duty  (ff_d_r),
         .duty     (duty_pi),
-        .saturated(saturated)
+        .saturated(saturated),
+        .i_sub_en (i_sub_en_q),
+        .i_sub    (i_sub_r),
+        .i_out    (pi_integ)
     );
 
     //------------------------------------------------------------------
@@ -124,6 +155,63 @@ module ext_loop #(
     //------------------------------------------------------------------
     wire signed [16:0] err  = $signed({1'b0, sp_ext}) - $signed({1'b0, t_ext});  // 正 = 需要加热
     wire signed [16:0] aerr = err[16] ? (17'sd0 - err) : err;                    // |err|
+
+    //------------------------------------------------------------------
+    // 前馈自整定（2026-12-15）
+    //   条件：|err| ≤ 0.2 K 连续 100 个 update（10 s），且 PI 未饱和。
+    //   动作：把积分的一半搬到 ff_bias，同时从 pi_ctrl 的积分里扣掉同样多。
+    //         两条路径同一次更新生效 → 输出不变（bumpless）；积分每 10 s 减半，
+    //         约 30 s 退到 1/8，稳态占空比逐步交给前馈。
+    //   换供电电压（10 V→8 V 时占空比要 ×1.56）、换电阻、环境变化后，前馈自己适配，
+    //   不必人工重调 KFF/KP/KI。
+    //------------------------------------------------------------------
+    wire steady_now = (aerr < 17'sd77);            // |e| < 0.3 K（实测稳态抖动 ±0.25 K）
+    reg  [7:0]  steady_cnt;
+    reg  [7:0]  kff_prev;
+    wire        kff_chg = (kff_sel != kff_prev);
+    wire signed [20:0] half_q88  = pi_integ >>> 1;     // 搬走一半（Q8.8 duty）
+    wire signed [12:0] half_duty = half_q88[20:8];     // → duty（向下取整）
+    wire signed [13:0] ff_bias_nxt = $signed({{1{ff_bias[12]}}, ff_bias}) +
+                                     $signed(half_duty);
+
+    wire trim_ev = update && heater_en && steady_now && !saturated &&
+                   (steady_cnt == 8'd100);
+
+    always @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            steady_cnt <= 8'd0;
+            kff_prev   <= 8'd0;
+        end else begin
+            kff_prev <= kff_sel;
+            if (update) begin
+                if (!heater_en || !steady_now || saturated || kff_chg)
+                    steady_cnt <= 8'd0;
+                else if (steady_cnt == 8'd100)
+                    steady_cnt <= 8'd0;             // 触发后重新计时
+                else
+                    steady_cnt <= steady_cnt + 8'd1;
+            end
+        end
+    end
+
+    always @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            ff_bias    <= 13'sd0;
+            i_sub_en_q <= 1'b0;
+            i_sub_r    <= 21'sd0;
+        end else begin
+            i_sub_en_q <= 1'b0;
+            if (kff_chg) begin
+                ff_bias <= 13'sd0;                  // 换模式（芯片↔环境）→ 偏置作废
+            end else if (trim_ev) begin
+                i_sub_en_q <= 1'b1;
+                i_sub_r    <= half_q88;
+                if (ff_bias_nxt > 14'sd1000)       ff_bias <= 13'sd1000;
+                else if (ff_bias_nxt < -14'sd1000) ff_bias <= -13'sd1000;
+                else                               ff_bias <= ff_bias_nxt[12:0];
+            end
+        end
+    end
 
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n)      bang <= 1'b1;                 // 上电先饱和逼近

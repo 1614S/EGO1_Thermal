@@ -49,16 +49,28 @@ module mode_sched #(
         end
     end
 
-    //------------------------------------------------------------------
-    // 模式判决（迟滞）
-    //------------------------------------------------------------------
+    // 2026-12-15：近自然温度区（设定值 ≤ 42 ℃）——芯片空转平衡约 40 ℃，
+    //   这一带散热余量最小，还按 128 duty/K 把风扇衰减到 200、并在 0.15 K
+    //   就退出制冷，50→40 的后段会明显拖慢。这里放宽：
+    //     扇速增益 128 → 256 duty/K（fan_prop17 直接取 aerr_r）
+    //     扇速下限 200 → 400
+    //     退出制冷门限 0.15 K → 0.05 K
+    //   顶部同时取消该区"制冷时加热强制 0"的硬门控（改由 pi_adj 软回退），
+    //   也就是冷热互斥只在自然温度附近放宽，50/60 ℃ 区间仍保持原样。
+    localparam [15:0] LOW_ZONE_SP = 16'd10752;   // 42.0 ℃（Q8.8）
+    localparam [10:0] FAN_MIN_LOW = 11'd400;
+    localparam [16:0] E_EXIT_LOW  = 17'd13;      // 0.05 K
+    wire low_zone = ($signed(sp) <= $signed(LOW_ZONE_SP));
+    wire [16:0] e_exit_v = low_zone ? E_EXIT_LOW : E_EXIT_Q88;
+
+
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             cooling <= 1'b0;
         end else if (update) begin
             // 2026-12-13：门限比较用"整数常数的 Q8.8"，两边都按有符号比
             if (cooling)
-                cooling <= over_r && (aerr_r > E_EXIT_Q88);
+                cooling <= over_r && (aerr_r > e_exit_v);
             else
                 cooling <= over_r && (aerr_r > E_ENTER_Q88);
         end
@@ -72,8 +84,10 @@ module mode_sched #(
     //   实测 WNS 掉到 −3.818 ns（109 个端点失败）。FAN_K 取 128 后乘法变成
     //   "右移 1 位"（aerr 是 Q8.8：128 duty/K = aerr/2），组合链只剩一个移位和一个比较。
     localparam [10:0] FAN_MIN_W = FAN_MIN;
-    wire        [16:0] fan_prop17 = aerr_r[16:1];                      // = aerr × 128 / 256
+    // 低区（≤42 ℃）用 256 duty/K，其他区域保持 128 duty/K
+    wire        [16:0] fan_prop17 = low_zone ? aerr_r : aerr_r[16:1];  // 256 vs 128 duty/K
     wire        [10:0] fan_prop   = (fan_prop17 > 17'd1000) ? 11'd1000 : fan_prop17[10:0];
+    wire        [10:0] fan_min_v  = low_zone ? FAN_MIN_LOW : FAN_MIN_W;
 
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
@@ -81,8 +95,8 @@ module mode_sched #(
         end else if (update) begin
             if (!cooling)
                 fan_cmd <= 11'd0;
-            else if (fan_prop < FAN_MIN_W)
-                fan_cmd <= FAN_MIN_W;
+            else if (fan_prop < fan_min_v)
+                fan_cmd <= fan_min_v;
             else
                 fan_cmd <= fan_prop;
         end

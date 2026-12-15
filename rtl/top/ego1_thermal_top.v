@@ -454,7 +454,11 @@ wire [11:0] heat_man;          // H= 命令：{en, duty[10:0]}，开环加热占
         .ki_q8_8  (ki),
         .ff_duty  (ff_duty),
         .duty     (duty_pi),
-        .saturated(pi_sat)
+        .saturated(pi_sat),
+        // 风扇环不做前馈自整定（只有加热环 ext_loop 用）
+        .i_sub_en (1'b0),
+        .i_sub    (21'sd0),
+        .i_out    ()
     );
 
     supervisor u_sup (
@@ -544,6 +548,11 @@ wire [11:0] heat_man;          // H= 命令：{en, duty[10:0]}，开环加热占
     //------------------------------------------------------------------
     // 注意：不能用 sw[4]——它是自检图案开关（拨上数码管显示 1.234）
     wire chip_heat_mode = sw[7];
+    // 2026-12-15：近自然温度区（设定值 ≤ 42 ℃）——芯片空转平衡约 40 ℃。
+    //   这个区里放宽冷热互斥（见 mode_sched 与 duty_heat_final），
+    //   并把自热偏置从 16 K 换成实测 11.2 K（否则 40 ℃ 的前馈正好是 0，
+    //   稳态占空比全靠积分慢慢攒，下冲后回带要几十秒）。
+    wire low_temp_zone = (setpoint <= 16'd10752);
     wire signed [15:0] hl_fb    = chip_heat_mode ? tj_filt : text_filt;
     // 2026-12-13：芯片模式的前馈参考从"设定值（=前馈 0）"改成**实测室温**，
     //   这样前馈能直接把稳态占空比给出来，积分只修残差。
@@ -674,7 +683,9 @@ wire [11:0] heat_man;          // H= 命令：{en, duty[10:0]}，开环加热占
         .kp_q8_8  (chip_heat_mode ? kp : 16'd4096),
         .ki_q8_8  (chip_heat_mode ? ki : 16'd512),
         .kff_sel  (chip_heat_mode ? KFF_CHIP : KFF_ENV),
-        .t_self   (chip_heat_mode ? T_SELF_CHIP : 16'sd0),
+        // 2026-12-15：近自然温度区用实测自热偏置 11.2 K（40 ℃ 前馈 ≈52 duty），
+        //   其他区保持 16 K 不变（50/60 ℃ 的标定不动）
+        .t_self   (chip_heat_mode ? (low_temp_zone ? 16'sd2867 : T_SELF_CHIP) : 16'sd0),
         .fan_duty (chip_heat_mode ? duty : 11'd0),   // 环境模式不做风扇补偿
         .heater_en(heat_ok),
         .duty     (duty_ext),
@@ -690,9 +701,12 @@ wire [11:0] heat_man;          // H= 命令：{en, duty[10:0]}，开环加热占
     //------------------------------------------------------------------
     wire        heat_man_en = heat_man[11];
     wire [10:0] heat_man_duty = heat_man[10:0];
+    // 2026-12-15：近自然温度区（设定值 ≤ 42 ℃）放宽冷热互斥 ——
+    //   风扇仍在吹时加热环也允许出力（ext_loop 的 pi_adj 已按过温量做
+    //   1/2、1/4、0 的软回退）；50/60 ℃ 区间仍保持"制冷时加热强制 0"。
     wire [10:0] duty_heat_final = heat_man_en
                                   ? (heater_en ? heat_man_duty : 11'd0)
-                                  : (auto_cooling ? 11'd0 : duty_ext);
+                                  : ((auto_cooling && !low_temp_zone) ? 11'd0 : duty_ext);
 
     pwm_gen u_pwm_heat (
         .clk   (clk_sys),

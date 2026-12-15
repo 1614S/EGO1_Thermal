@@ -71,7 +71,10 @@ module tb_ctrl;
         .kp_q8_8  (kp_arg),
         .ki_q8_8  (ki_arg),
         .duty     (duty),
-        .saturated(sat)
+        .saturated(sat),
+        .i_sub_en (1'b0),
+        .i_sub    (21'sd0),
+        .i_out    ()
     );
 
     initial begin

@@ -32,13 +32,20 @@ module pi_ctrl #(
     input  wire        [15:0] ki_q8_8,
     input  wire        [10:0] ff_duty,      // 前馈占空比（0…1000），PI 只修残差
     output wire        [10:0] duty,
-    output reg                saturated
+    output wire               saturated,
+    // 2026-12-15：前馈自整定 -- 允许外部在下次更新时把积分的一部分搬走
+    input  wire               i_sub_en,     // 脉冲：锁存 i_sub（用过即清）
+    input  wire signed [20:0] i_sub,        // 要减掉的积分（Q8.8 duty）
+    output wire signed [20:0] i_out         // 当前积分（Q8.8 duty），给自整定用
 );
 
     // 积分用 Q8.8（1 LSB = 1/256 占空比，远细于 0.1% 的显示精度），
     // 这样"加法 + 限幅比较"只有 20 位宽，不再是 40 位长的进位链
     localparam signed [20:0] I8_MAX =  21'sd256000;   // 1000 × 256
     localparam signed [20:0] I8_MIN = -21'sd256000;
+    // 2026-12-15：设定值变化时不再清零（清零后积分要几十秒才攒回来，温度掉下去
+    //   后半天拉不起来），改成"限幅"到 ±500 duty —— 防极端饱和，又不丢已有积分。
+    localparam signed [20:0] I_SET_CLAMP = 21'sd128000;   // 500 × 256
 
     reg signed [15:0] sp_eff;
     reg signed [20:0] i_acc;        // Q8.8 占空比
@@ -52,6 +59,10 @@ module pi_ctrl #(
     reg        [4:0]  upd_d;        // update 的流水标记（5 级）
 
     assign duty = duty_r;
+    // 2026-12-15：修未驱动 —— 原来声明成 output reg 但从未给 saturated 赋值
+    //   （Vivado 报 Synth 8-3848 "Net saturated does not have driver"），
+    //   仿真里恒为 X、板上 LED7 也永远不亮；前馈自整定的稳态判据要用它。
+    assign saturated = sat_r;
 
     //------------------------------------------------------------------
     // 级1：设定值斜坡 + 误差
@@ -89,6 +100,26 @@ module pi_ctrl #(
     end
 
     //------------------------------------------------------------------
+    // 2026-12-15：设定值变化 → 清积分（清积分/限幅）
+    //   问题：在非稳态时改设定值（烧录后 T=40.8 ℃、S 刚从 50 改 40），
+    //   积分会朝一个方向积到饱和，u_c 被钳在 0/1000；抗饱和又把积分冻住，
+    //   加热输出长时间为 0，温度一直掉到 37 ℃ 才恢复。
+    //   做法：检测到 setpoint 变化的那一拍就清积分；前馈偏置（ff_bias）
+    //   不受影响。清完之后从 0 重新积分，避免旧工况的积分残留。
+    //------------------------------------------------------------------
+    reg [15:0] sp_prev;
+    reg        sp_chg_q;
+    always @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            sp_prev  <= 16'd0;
+            sp_chg_q <= 1'b0;
+        end else if (update && enable) begin
+            sp_chg_q <= (setpoint != sp_prev);
+            sp_prev  <= setpoint;
+        end
+    end
+
+    //------------------------------------------------------------------
     // 级2：乘法（两个 DSP）
     //------------------------------------------------------------------
     always @(posedge clk or negedge rst_n) begin
@@ -116,6 +147,17 @@ module pi_ctrl #(
     reg signed [21:0] i_sum;        // 级3：积分累加（只做加法）
     reg signed [20:0] i_c;          // 级4：限幅后的积分值
 
+    // 2026-12-15：前馈自整定用。i_sub_en 来一个脉冲就锁存 i_sub，
+    //   在紧接着的那次更新里从积分中减掉（i_sum 那一级），随后清 0。
+    //   i_out 把当前积分暴露给 ext_loop，用来算"搬多少"。
+    reg  signed [20:0] i_sub_q;
+    assign i_out = i_acc;
+    always @(posedge clk or negedge rst_n) begin
+        if (!rst_n)          i_sub_q <= 21'sd0;
+        else if (i_sub_en)   i_sub_q <= i_sub;
+        else if (upd_d[3])   i_sub_q <= 21'sd0;      // 用过即清
+    end
+
     // 2026-12-13：u_c 原来是"在时序块里用阻塞赋值写的 reg"，综合会把它推断成
     //   一个没有复位的寄存器，比较用的是上一拍的值 —— 行为与仿真不一致。
     //   板上实测：开环 H= 正常、bang 区(1000)正常，但 PI 区输出恒为 0，
@@ -127,7 +169,8 @@ module pi_ctrl #(
         if (!rst_n) begin
             i_sum <= 22'sd0;
         end else if (upd_d[1]) begin
-            i_sum <= i_acc + i_r;                 // 22 bit 加法，独立一级
+            // 自整定：这一次更新就把要搬走的积分扣掉（和 ff_bias 的增量同一次生效）
+            i_sum <= i_acc + i_r - i_sub_q;       // 22 bit 加法，独立一级
         end else if (upd_d[2]) begin
             if (i_sum > I8_MAX)      i_c <= I8_MAX;
             else if (i_sum < I8_MIN) i_c <= I8_MIN;
@@ -157,8 +200,21 @@ module pi_ctrl #(
             //   来"保持"，导致 i_acc 有三个驱动源，综合后积分写入被自赋值盖掉，
             //   积分器实际不工作（实测：Ki 从 0.25 调到 10，占空比纹丝不动，
             //   50 ℃ 档稳态误差一直卡在 −2.5 K）。现在把死区并入这一个条件。
-            if ((u_c <= 32'sd1000) && (u_c >= 32'sd0) &&
-                ((e_c >= 17'sd51) || (e_c <= -17'sd51)))
+            // 未饱和、且不在 ±0.2 ℃ 死区内，才允许积分（抗饱和 + 死区保持）
+            // 2026-12-15：自整定搬移时，即使误差在死区内也要把 i_c 写回
+            //   （否则稳态时死区把 i_acc 冻住，搬走的积分会被丢掉）
+            // 2026-12-15：设定值变化只做**限幅**（±500 duty），不再清零 ——
+            //   清零后积分要几十秒才攒回来，温度掉下去后半天拉不起来。
+            // 2026-12-15：条件积分（抗饱和可恢复）：饱和时只冻结"继续加深饱和"
+            //   的方向，反方向允许积分回来。原来只要 u_c 出界就整个冻结，
+            //   积分卡在饱和值、输出长时间为 0，要等误差很大才恢复。
+            if (sp_chg_q && (i_acc > I_SET_CLAMP))
+                i_acc <= I_SET_CLAMP;
+            else if (sp_chg_q && (i_acc < -I_SET_CLAMP))
+                i_acc <= -I_SET_CLAMP;
+            else if (((u_c <= 32'sd1000) || (e_c < 17'sd0)) &&
+                     ((u_c >= 32'sd0) || (e_c > 17'sd0)) &&
+                     (((e_c >= 17'sd51) || (e_c <= -17'sd51)) || (i_sub_q != 21'sd0)))
                 i_acc <= i_c;
         end
     end
