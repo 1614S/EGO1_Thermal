@@ -2,31 +2,31 @@
 
 本目录保存**可复现的**工程度量报告，作为赛题"时序与资源"指标（技术指标 7）的证据。
 
-| 文件 | 内容 | 关键结论（2026-12-12） |
+| 文件 | 内容 | 关键结论（2026-12-15 构建） |
 |---|---|---|
-| `util.rpt` | 实现后资源占用（`report_utilization`） | **Slice LUT 5354 / 20800 = 25.74 %**；FF 3886；DSP 50/90；BRAM 0 |
-| `timing.rpt` | 实现后时序（`report_timing_summary`） | **WNS +0.238 ns**，TNS 0.000，**0 / 10418 失败端点**；WHS +0.055 ns |
-| `power.rpt` | 功耗估算（`report_power`） | 总 **0.268 W**（动态 0.206 + 静态 0.062） |
-| `drc.rpt` | 布线后 DRC（`report_drc`） | 0 Error |
+| `util.rpt` | 实现后资源占用（`report_utilization`） | **Slice LUT 5747 / 20800 = 27.63 %**；FF 4173（10.03 %）；DSP 50/90；BRAM 0 |
+| `timing.rpt` | 实现后时序（`report_timing_summary`） | **WNS +0.088 ns**，TNS 0.000，**0 / 11356 失败端点**；WHS +0.051 ns |
+| `power.rpt` | 功耗估算（`report_power`） | 总 **0.280 W**（动态 0.218 + 静态 0.062） |
+| `drc.rpt` | 布线后 DRC（`report_drc`，2026-12-15 重新生成） | 0 Error（141 Warning，均为 IP 流水线/配置电压提示） |
 
 ## 生成环境
 
 | 项 | 值 |
 |---|---|
 | 器件 | `xc7a35ticsg324-1L` |
-| 工具 | **Vivado 2025.2**（E:\tool\2025.2） |
-| 工程脚本 | `.work/real_build.tcl`（**不是** 根目录的 `Thermal.xpr`，那个是 2026.1 建的，2025.2 只读） |
-| 对应提交 | FIFO + `D` 命令 + 死锁修复 + 三处流水化（前馈 / 虚拟传感器 / Q8.8 换算） |
-| 生成时间 | 2026-12-12 18:20 |
-| 比特流 | `.work/prj_35t/ego1_35t.runs/impl_1/ego1_thermal_top.bit` |
-| 复现命令 | `vivado -mode batch -source .work/real_build.tcl`（本机约 2 分钟） |
+| 工具 | **Vivado 2026.1**（D:\2026-1\FPGA\2026.1） |
+| 工程脚本 | `scripts/build.tcl`（根目录 `Thermal.xpr`） |
+| 对应提交 | `43b5f78`（12-15：8 V 前馈自整定 + 低区放宽互斥 + 条件积分 + `saturated` 修复） |
+| 生成时间 | 2026-12-15 17:50 |
+| 比特流 | `Thermal.runs/impl_1/ego1_thermal_top.bit` |
+| 复现命令 | `vivado -mode batch -source scripts\build.tcl`（本机约 6 分钟） |
 
 ## 阅读要点
 
 1. **这是包含全部功能模块的完整构建**（`cmd_proc`、加热闭环、虚拟热台、采集 FIFO 全在），不是早期骨架。
    2026-11-15 那一版（LUT 5.35 %、WNS +0.340 ns）只是 v0.2 骨架，已不可引用。
-2. **WNS = +0.238 ns（0 失败端点）**，这是"真余量"，不是布线巧合。
-   当天曾多次出现 +0.003 / −0.019 / −0.155 ns —— 那些都是**临界路径随布线漂移**：
+2. **WNS = +0.088 ns（0 失败端点，2026-12-15 构建）**；12-12 那版曾是 +0.238 ns。WNS 是"真余量"，但会随 RTL/布线变化。
+   12-12 当天曾多次出现 +0.003 / −0.019 / −0.155 ns —— 那些都是**临界路径随布线漂移**：
    同一份 RTL 换个实现就换一条最差路径。最后靠**三处流水化**才稳定下来：
    - 前馈 `ff_base_c → 乘法 → 限幅` 之间加一级寄存器（`ff_base_r`）
    - 虚拟传感器 `am2301_vplant` 的 `ta_err → ×42950` 之间加一级（`ta_err_r`）
