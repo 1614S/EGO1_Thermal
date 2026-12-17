@@ -1,4 +1,4 @@
-<#
+﻿<#
 heat_cycle_test.ps1 —— 加热到平台 → 断开 → 记录衰减，一条命令完成 τ 辨识所需实验
 
 为什么要有这个脚本：
@@ -6,14 +6,14 @@ heat_cycle_test.ps1 —— 加热到平台 → 断开 → 记录衰减，一条�
     剩下的平台段拟合不出 τ（上一次就是这么测废的）。
 
 用法（建议后台跑）：
-    pwsh -File scripts\heat_cycle_test.ps1 -Port COM4 -HeatSeconds 600 -CoolSeconds 600
+    pwsh -File scripts\heat_cycle_test.ps1 -Port COM3 -HeatSeconds 600 -CoolSeconds 600
 
 产物：
     results\<Csv>            每行一帧，含 phase 列（heat / cool）
     results\<Csv>.meta.json  切换时刻、室温、设定值、帧数统计
 #>
 param(
-    [string]$Port = "COM4",
+    [string]$Port = "COM3",
     [int]$Baud = 115200,
     [double]$HeatSE = 60.0,          # 加热设定值：设到板上达不到的值 → 加热器恒 100 %
     [int]$HeatSeconds = 600,         # 加热阶段时长（等平台，τ 大时要够长）

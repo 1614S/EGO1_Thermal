@@ -2,7 +2,7 @@
 board_step_test.ps1 —— 在板上做一次设定值阶跃，采全过程 → CSV + 指标
 
 用法：
-    pwsh -File scripts\board_step_test.ps1 -Port COM4 -StepTo 60.0 -PreSeconds 20 -PostSeconds 70
+    pwsh -File scripts\board_step_test.ps1 -Port COM3 -StepTo 60.0 -PreSeconds 20 -PostSeconds 70
 
 做法：先稳定 -PreSeconds 秒，然后通过命令通道发 "S=60.0"，继续采 PostSeconds 秒。
 运行中每 10 帧（≈1 s）打印一行遥测，格式与 capture.bat 相同（-NoPrint 关闭）：
@@ -10,7 +10,7 @@ board_step_test.ps1 —— 在板上做一次设定值阶跃，采全过程 → 
 输出 CSV 列与 host_logger.py 一致，可直接喂 sw\analyze_thermal.py 出图。
 #>
 param(
-    [string]$Port = "COM4",
+    [string]$Port = "COM3",
     [int]$Baud = 115200,
     [double]$StepTo = 60.0,
     [int]$PreSeconds = 20,

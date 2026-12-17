@@ -1,12 +1,12 @@
-<#
+﻿<#
 capture_serial.ps1 —— 读 EGO1 的 32 字节遥测帧 → CSV（不依赖 pyserial）
 
 为什么用 PowerShell 的 SerialPort 类：这台机器上没装 pyserial，
 而装一个包要联网/装东西，没必要。System.IO.Ports 是 .NET 自带的。
 
 用法：
-    powershell -ExecutionPolicy Bypass -File scripts\capture_serial.ps1 -Port COM4 -Seconds 60
-    powershell -ExecutionPolicy Bypass -File scripts\capture_serial.ps1 -Port COM4 -Seconds 1800 -Csv results\soak.csv
+    powershell -ExecutionPolicy Bypass -File scripts\capture_serial.ps1 -Port COM3 -Seconds 60
+    powershell -ExecutionPolicy Bypass -File scripts\capture_serial.ps1 -Port COM3 -Seconds 1800 -Csv results\soak.csv
 
 输出：
     - 每帧解析结果（可选 -Verbose 逐帧打印）
@@ -14,7 +14,7 @@ capture_serial.ps1 —— 读 EGO1 的 32 字节遥测帧 → CSV（不依赖 py
     - 汇总：帧数、CRC 错、帧头错、seq 跳变次数、Tj 最小/最大
 #>
 param(
-    [string]$Port = "COM4",
+    [string]$Port = "COM3",
     [int]$Baud = 115200,
     [int]$Seconds = 60,
     [string]$Csv = "",
