@@ -2,9 +2,11 @@
 board_step_test.ps1 —— 在板上做一次设定值阶跃，采全过程 → CSV + 指标
 
 用法：
-    pwsh -File scripts\board_step_test.ps1 -Port COM4 -StepTo 60.0 -Seconds 90
+    pwsh -File scripts\board_step_test.ps1 -Port COM4 -StepTo 60.0 -PreSeconds 20 -PostSeconds 70
 
-做法：先稳定 -PreSeconds 秒，然后通过命令通道发 "S=60.0"，继续采 -Seconds 秒。
+做法：先稳定 -PreSeconds 秒，然后通过命令通道发 "S=60.0"，继续采 PostSeconds 秒。
+运行中终端每秒打印一行遥测（-NoPrint 关闭）：
+    [ 12.3 s] T=50.04 A=24.83 S=50.0 SE=40.0 D=0230 H=0456 G=2 ST=0
 输出 CSV 列与 host_logger.py 一致，可直接喂 sw\analyze_thermal.py 出图。
 #>
 param(
@@ -15,7 +17,8 @@ param(
     [int]$PostSeconds = 70,
     [ValidateSet("tj", "text")]
     [string]$Target = "tj",       # tj=改结温设定值(S=)，text=改传感器设定值(SE=)
-    [string]$Csv = "results\board_step.csv"
+    [string]$Csv = "results\board_step.csv",
+    [switch]$NoPrint             # 每秒不打印遥测（只写 CSV）
 )
 
 $ErrorActionPreference = "Stop"
@@ -42,6 +45,7 @@ Write-Host "已打开 $Port，先稳定 $PreSeconds 秒..."
 $buf = New-Object System.Collections.Generic.List[byte]
 $rows = New-Object System.Collections.Generic.List[string]
 $sw = [System.Diagnostics.Stopwatch]::StartNew()
+$script:lastPrint = -1.0
 $sent = $false
 $stepT = $null
 $frames = @()
@@ -85,6 +89,11 @@ function Pump([int]$ms) {
                 seq = [int]$f[4] -bor ([int]$f[5] -shl 8)
             }
             $global:frames += $rec
+            if (-not $NoPrint -and ($rec.T - $script:lastPrint) -ge 1.0) {
+                $script:lastPrint = $rec.T
+                Write-Host ("[{0,5:F1} s] T={1,5:F2} A={2,5:F2} S={3,4:F1} SE={4,4:F1} D={5:D4} H={6:D4} G={7} ST={8}" -f `
+                    $rec.T, $rec.tj, $rec.text, $rec.tset, $rec.tse, $rec.duty, $rec.hd, $rec.gear, $rec.st)
+            }
             $rows.Add(("{0:F2},{1:F2},{2:F2},{3:F1},{4:F2},{5},{6},{7},{8:F1},{9},{10},{11:F2},{12}" -f `
                 $rec.T, $rec.tj, $rec.text, $rec.rh, $rec.tset, $rec.duty, $rec.gear, $rec.st,
                 $rec.f, $rec.p, $rec.seq, $rec.tse, $rec.hd))
@@ -92,6 +101,9 @@ function Pump([int]$ms) {
     }
 }
 
+if (-not $NoPrint) {
+    Write-Host "（每秒一行遥测：T=结温 A=环境 S=结温设定 SE=环境设定 D=风扇占空比 H=加热占空比 G=档位 ST=告警态）"
+}
 Pump ($PreSeconds * 1000)
 # 发命令
 if ($Target -eq "text") { $cmd = "SE={0:F1}`r" -f $StepTo }
