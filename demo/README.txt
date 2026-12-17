@@ -8,10 +8,10 @@
 05/06/07_阶跃*.bat 启动 2 s + 60 s 的阶跃实测；终端每秒打印一行遥测，
                    结束后给出超调/稳态/调节时间并打印 CSV 路径
 
-遥测行的含义：
-  [ 12.3 s] T=50.04 A=24.83 S=50.0 SE=40.0 D=0230 H=0456 G=2 ST=0
-  T=结温  A=AM2302 环境  S=结温设定  SE=环境设定
-  D=风扇占空比  H=加热占空比  G=档位  ST=告警态
+遥测行（每 10 帧≈1 s 一行，格式同 scripts\capture.bat）：
+  帧 120  T= 50.04℃  Tset=50.0  TEXT=24.83  RH=45.0%  duty=230  SE=40.0  Hduty= 456  gear=2  f=75.0MHz  P=380mW  state=0
+  T=结温  Tset=结温设定  TEXT=AM2302 环境  RH=湿度  duty=风扇占空比
+  SE=环境设定  Hduty=加热占空比  gear=档位  f=系统频率  P=遥测功率字段  state=告警态
 
 只写 CSV 不打印遥测：在命令行加 -NoPrint，例如
   scripts\board_step.bat -Port COM4 -StepTo 50.0 -PreSeconds 2 -PostSeconds 60 -NoPrint
